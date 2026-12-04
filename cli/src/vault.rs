@@ -17,7 +17,7 @@ pub struct Vault {
     pub model: String,
 }
 
-#[derive(Serialize, Deserialize, Clone)]
+#[derive(Serialize, Deserialize, Clone, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct Host {
     pub name: String,
@@ -98,6 +98,42 @@ pub fn get_secret(name: &str) -> Option<String> {
 
 pub fn set_secret(name: &str, val: &str) -> Result<()> {
     Ok(secret(name)?.set_password(val)?)
+}
+
+pub fn del_secret(name: &str) {
+    if let Ok(e) = secret(name) {
+        e.delete_credential().ok();
+    }
+}
+
+pub fn email() -> Option<String> {
+    std::fs::read_to_string(dir().join("email")).ok().filter(|s| !s.is_empty())
+}
+
+pub fn logout() {
+    del_secret("session");
+    del_secret("master");
+    std::fs::remove_file(dir().join("email")).ok();
+    std::fs::remove_file(dir().join("vault.kick")).ok();
+}
+
+pub fn ask(v: &Vault, q: &str) -> Result<String> {
+    if v.openrouter_key.is_empty() {
+        bail!("chưa có OpenRouter key");
+    }
+    let body = serde_json::json!({
+        "model": if v.model.is_empty() { DEFAULT_MODEL } else { &v.model },
+        "messages": [
+            {"role": "system", "content": "Bạn là trợ lý terminal Linux/VPS. Trả lời tiếng Việt, cực ngắn. Có lệnh thì đưa lệnh chạy được ngay trong khối ```bash```."},
+            {"role": "user", "content": q}
+        ]
+    });
+    let r: serde_json::Value = ureq::post("https://openrouter.ai/api/v1/chat/completions")
+        .header("Authorization", &format!("Bearer {}", v.openrouter_key))
+        .send_json(body)?
+        .body_mut()
+        .read_json()?;
+    r["choices"][0]["message"]["content"].as_str().map(String::from).ok_or_else(|| anyhow!("AI lỗi: {r}"))
 }
 
 pub fn api() -> String {
@@ -191,6 +227,7 @@ pub fn login() -> Result<String> {
         };
         done(&mut s, "Đăng nhập xong, quay lại terminal");
         set_secret("session", token)?;
+        std::fs::write(dir().join("email"), email)?;
         std::fs::remove_file(dir().join("vault.kick")).ok();
         return Ok(email.clone());
     }

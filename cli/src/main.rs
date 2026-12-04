@@ -1,5 +1,4 @@
-mod ssh;
-mod vault;
+use kick::{ssh, vault};
 
 use anyhow::{Context, Result, anyhow, bail};
 use dialoguer::{Confirm, FuzzySelect, Input, Password, Select};
@@ -221,24 +220,7 @@ async fn push_key(key: &str, host: &str) -> Result<()> {
 }
 
 fn ai(q: &str) -> Result<()> {
-    let v = vault::load()?;
-    if v.openrouter_key.is_empty() {
-        bail!("chưa có OpenRouter key, chạy: kick ai-key");
-    }
-    let body = serde_json::json!({
-        "model": if v.model.is_empty() { DEFAULT_MODEL } else { &v.model },
-        "messages": [
-            {"role": "system", "content": "Bạn là trợ lý terminal Linux/VPS. Trả lời tiếng Việt, cực ngắn. Có lệnh thì đưa lệnh chạy được ngay trong khối ```bash```."},
-            {"role": "user", "content": q}
-        ]
-    });
-    let r: serde_json::Value = ureq::post("https://openrouter.ai/api/v1/chat/completions")
-        .header("Authorization", &format!("Bearer {}", v.openrouter_key))
-        .send_json(body)?
-        .body_mut()
-        .read_json()?;
-    let text = r["choices"][0]["message"]["content"].as_str().ok_or_else(|| anyhow!("AI lỗi: {r}"))?;
-    Ok(println!("{text}"))
+    Ok(println!("{}", vault::ask(&vault::load()?, q)?))
 }
 
 fn ai_key() -> Result<()> {

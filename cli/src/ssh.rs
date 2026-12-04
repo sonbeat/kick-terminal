@@ -7,9 +7,9 @@ use std::time::Duration;
 use tokio::sync::mpsc;
 
 pub const TMUX: &str = "command -v tmux >/dev/null || for p in apt-get dnf yum apk; do command -v $p >/dev/null && { $p install -y tmux || sudo -n $p install -y tmux; } >/dev/null 2>&1 && break; done; \
-command -v tmux >/dev/null && exec tmux new -A -s kick \\; set -g mouse on \\; set -g history-limit 50000; exec $SHELL -l";
+command -v tmux >/dev/null && exec tmux -u new -A -s kick \\; set -g mouse on \\; set -g history-limit 50000; exec $SHELL -l";
 
-struct Trust;
+pub struct Trust;
 
 // ponytail: tin mọi host key như Termius mặc định; cần chặt thì lưu fingerprint vào Host
 impl client::Handler for Trust {
@@ -19,7 +19,7 @@ impl client::Handler for Trust {
     }
 }
 
-async fn connect(h: &Host, key: Option<&Key>) -> Result<client::Handle<Trust>> {
+pub async fn connect(h: &Host, key: Option<&Key>) -> Result<client::Handle<Trust>> {
     let cfg = client::Config {
         inactivity_timeout: None,
         keepalive_interval: Some(Duration::from_secs(15)),

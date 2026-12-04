@@ -10,7 +10,7 @@ import UIKit
 import AppKit
 #endif
 
-let tmuxBoot = #" command -v tmux >/dev/null || for p in apt-get dnf yum apk; do command -v $p >/dev/null && { $p install -y tmux || sudo -n $p install -y tmux; } >/dev/null 2>&1 && break; done; command -v tmux >/dev/null && exec tmux new -A -s kick \; set -g mouse on \; set -g history-limit 50000"# + "\n"
+let tmuxBoot = #" command -v tmux >/dev/null || for p in apt-get dnf yum apk; do command -v $p >/dev/null && { $p install -y tmux || sudo -n $p install -y tmux; } >/dev/null 2>&1 && break; done; command -v tmux >/dev/null && exec tmux -u new -A -s kick \; set -g mouse on \; set -g history-limit 50000"# + "\n"
 
 func connectSSH(_ s: Server, _ key: VaultKey?) async throws -> SSHClient {
     let auth: SSHAuthenticationMethod = try key.map { .ed25519(username: s.user, privateKey: try KeyFormat.parse($0.privateKey)) }

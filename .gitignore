@@ -1,3 +1,4 @@
+target/
 cli/target/
 apple/*.xcodeproj/
 apple/build/

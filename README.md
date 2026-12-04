@@ -5,8 +5,10 @@ Thay Termius cho nội bộ KICK: SSH vào VPS bằng mật khẩu hoặc key, l
 | Thư mục | Là gì |
 |---|---|
 | `server/` | Backend Go: đăng nhập Google, mỗi account 1 vault trên R2 |
-| `cli/` | `kick` (Rust) cho Windows, chạy trong Windows Terminal. Chạy được cả Mac/Linux |
+| `desktop/` | App Windows + Linux (Rust, egui + alacritty_terminal), giao diện kiểu Termius |
+| `cli/` | `kick` (Rust): lệnh dòng lệnh + thư viện vault/ssh dùng chung cho `desktop/` |
 | `apple/` | App SwiftUI cho macOS + iOS (SwiftTerm + Citadel) |
+| `assets/` | Logo, icon KICK |
 
 Vault mã hoá ngay trên máy (PBKDF2-SHA256 600k + AES-256-GCM) bằng **master password**. Server và R2 chỉ thấy blob mã hoá. Quên master password là mất vault.
 
@@ -30,18 +32,20 @@ Vault mã hoá ngay trên máy (PBKDF2-SHA256 600k + AES-256-GCM) bằng **maste
 
 Test: `cd server && go test ./...` (thêm `TEST_S3=127.0.0.1:9000` + `docker run -d -p 127.0.0.1:9000:8080 rclone/rclone serve s3 --auth-key minioadmin,minioadmin --addr :8080 /data` để chạy cả test vault).
 
-## 2. Windows
+## 2. Windows + Linux
 
 ```powershell
-cd cli; cargo build --release
-copy target\release\kick.exe $env:USERPROFILE\bin\   # thư mục có trong PATH
-cargo clean       # xoá cache build (~500MB)
-kick login        # đăng nhập Google + master password
-kick add          # thêm VPS
-kick              # chọn VPS rồi vào
+cargo build --release -p kick-terminal   # ra target/release/kick-terminal.exe
+cargo clean                              # xoá cache build khi xong
 ```
 
-Mở lại Windows Terminal: mỗi VPS có sẵn trong menu ▼ (`KICK · tên`). `kick help` xem hết lệnh: `keygen`, `import`, `push-key`, `ai`, `ai-key`, `accounts`.
+Mở app → Đăng nhập bằng Google → master password → thêm host. Bấm thẻ host là vào, mỗi phiên 1 tab. Ctrl+Tab đổi tab. Đang chọn chữ thì chuột phải để copy, không chọn thì chuột phải để dán. tmux bật chuột thì Shift+kéo để chọn chữ.
+
+Linux cần trước: `sudo apt install libxkbcommon-dev libwayland-dev libdbus-1-dev`.
+
+Kiểm UI không cần đăng nhập: `KICK_TEST_DEMO=hosts|keys|panel|key|login|ai|settings`, hoặc `KICK_TEST_DEMO=term KICK_TEST_SSH=user:pass@host:port` để vào thẳng 1 VPS.
+
+CLI (tuỳ chọn): `cargo build --release -p kick`, rồi `kick login`, `kick`. Mỗi VPS có sẵn trong menu ▼ của Windows Terminal (`KICK · tên`). `kick help` xem hết lệnh: `keygen`, `import`, `push-key`, `ai`, `ai-key`, `accounts`.
 
 AI: nhập OpenRouter key một lần (`kick ai-key` hoặc Cài đặt trong app), key nằm trong vault mã hoá, sync theo account.
 
@@ -56,7 +60,7 @@ Chọn Team (Signing & Capabilities) cho 2 target `Kick_macOS`, `Kick_iOS`, bấ
 
 ## Không bao giờ mất phiên
 
-- Mỗi lần vào VPS, app tự chạy `tmux new -A -s kick` (thiếu tmux thì tự cài). Thoát app, tắt máy, rớt mạng: code trên VPS vẫn chạy. Vào lại là thấy tiếp, máy nào cũng được.
+- Mỗi lần vào VPS, app tự chạy `tmux -u new -A -s kick` (thiếu tmux thì tự cài). Thoát app, tắt máy, rớt mạng: code trên VPS vẫn chạy. Vào lại là thấy tiếp, máy nào cũng được.
 - Mạng chập chờn: app ping 15–20s/lần, đứt là tự nối lại (1s, 2s, 4s… tối đa 20s).
 - iPhone: iOS cắt kết nối sau ~30s ở nền. Mở app là nối lại ngay, tmux giữ nguyên màn hình.
 - Chỉ ngắt khi bấm **Ngắt** (app) hoặc Ctrl+C lúc đang nối lại (CLI). Gõ `exit` hoặc `Ctrl+b d` cũng kết thúc phiên.

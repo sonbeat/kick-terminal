@@ -1,0 +1,6 @@
+[workspace]
+members = ["cli", "desktop"]
+resolver = "3"
+
+[profile.release]
+strip = true
