@@ -14,15 +14,16 @@ pub fn button(ui: &mut Ui, label: &str, kind: Kind) -> Response {
 
 pub fn button_w(ui: &mut Ui, label: &str, kind: Kind, min_w: f32) -> Response {
     let font = semibold(13.5);
-    let g = ui.painter().layout_no_wrap(label.into(), font.clone(), TEXT);
+    let g = ui.painter().layout_no_wrap(label.into(), font.clone(), pal().text);
     let (r, resp) = ui.allocate_exact_size(vec2((g.size().x + 32.0).max(min_w), 36.0), Sense::click());
     let h = resp.hovered();
-    let (bg, border, text) = match kind {
-        Kind::Primary => (if h { ACCENT_HOVER } else { ACCENT }, Color32::TRANSPARENT, ON_ACCENT),
-        Kind::Ghost => (if h { HOVER } else { Color32::TRANSPARENT }, OUTLINE, TEXT),
-        Kind::Danger => (if h { DANGER_HOVER } else { DANGER }, Color32::TRANSPARENT, Color32::WHITE),
+    let t = ui.ctx().animate_bool_with_time(resp.id, h, 0.12);
+    let (a, b, border, text) = match kind {
+        Kind::Primary => (pal().accent, pal().accent_hover, Color32::TRANSPARENT, pal().on_accent),
+        Kind::Ghost => (Color32::TRANSPARENT, pal().hover, pal().outline, pal().text),
+        Kind::Danger => (pal().danger, pal().danger_hover, Color32::TRANSPARENT, Color32::WHITE),
     };
-    ui.painter().rect(r, 8, bg, Stroke::new(1.0, border), StrokeKind::Inside);
+    ui.painter().rect(r, 8, a.lerp_to_gamma(b, t), Stroke::new(1.0, border), StrokeKind::Inside);
     ui.painter().text(r.center(), Align2::CENTER_CENTER, label, font, text);
     if h {
         ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
@@ -50,15 +51,15 @@ pub fn google_button(ui: &mut Ui, w: f32) -> Response {
 pub fn icon_button(ui: &mut Ui, icon: &str, size: f32) -> Response {
     let (r, resp) = ui.allocate_exact_size(vec2(size, size), Sense::click());
     if resp.hovered() {
-        ui.painter().rect_filled(r, 6, HOVER);
+        ui.painter().rect_filled(r, 6, pal().hover);
     }
-    ui.painter().text(r.center(), Align2::CENTER_CENTER, icon, regular(16.0), if resp.hovered() { TEXT } else { TEXT_SOFT });
+    ui.painter().text(r.center(), Align2::CENTER_CENTER, icon, regular(16.0), if resp.hovered() { pal().text } else { pal().text_soft });
     resp
 }
 
 pub fn label(ui: &mut Ui, text: &str) {
     ui.add_space(10.0);
-    ui.label(RichText::new(text).font(medium(12.5)).color(TEXT_SOFT));
+    ui.label(RichText::new(text).font(medium(12.5)).color(pal().text_soft));
     ui.add_space(4.0);
 }
 
@@ -72,27 +73,27 @@ pub fn field_w(ui: &mut Ui, value: &mut String, hint: &str, password: bool, w: f
     let bg = ui.painter().add(Shape::Noop);
     let te = TextEdit::singleline(value)
         .password(password)
-        .hint_text(RichText::new(hint).color(MUTED))
+        .hint_text(RichText::new(hint).color(pal().muted))
         .frame(Frame::NONE)
         .font(regular(14.0))
-        .text_color(TEXT)
+        .text_color(pal().text)
         .align(Align2::LEFT_CENTER)
         .desired_width(w - 24.0);
     let resp = ui.put(r.shrink2(vec2(12.0, 0.0)), te);
-    let border = if resp.has_focus() { ACCENT } else if resp.hovered() { OUTLINE } else { FIELD_BORDER };
-    ui.painter().set(bg, Shape::rect_filled(r, 8, FIELD));
+    let border = if resp.has_focus() { pal().accent } else if resp.hovered() { pal().outline } else { pal().field_border };
+    ui.painter().set(bg, Shape::rect_filled(r, 8, pal().field));
     ui.painter().rect_stroke(r, 8, Stroke::new(1.0, border), StrokeKind::Inside);
     resp
 }
 
 pub fn area(ui: &mut Ui, value: &mut String, hint: &str, rows: usize, mono: bool) -> Response {
-    Frame::new().fill(FIELD).stroke(Stroke::new(1.0, FIELD_BORDER)).corner_radius(8).inner_margin(Margin::symmetric(12, 10)).show(ui, |ui| {
+    Frame::new().fill(pal().field).stroke(Stroke::new(1.0, pal().field_border)).corner_radius(8).inner_margin(Margin::symmetric(12, 10)).show(ui, |ui| {
         ui.add(
             TextEdit::multiline(value)
-                .hint_text(RichText::new(hint).color(MUTED))
+                .hint_text(RichText::new(hint).color(pal().muted))
                 .frame(Frame::NONE)
                 .font(if mono { FontId::monospace(12.5) } else { regular(14.0) })
-                .text_color(TEXT)
+                .text_color(pal().text)
                 .desired_rows(rows)
                 .desired_width(f32::INFINITY),
         )
@@ -102,19 +103,19 @@ pub fn area(ui: &mut Ui, value: &mut String, hint: &str, rows: usize, mono: bool
 
 /// Checkbox tự vẽ: dấu tích tròn
 pub fn check(ui: &mut Ui, on: &mut bool, text: &str) -> Response {
-    let g = ui.painter().layout_no_wrap(text.into(), regular(14.0), TEXT);
+    let g = ui.painter().layout_no_wrap(text.into(), regular(14.0), pal().text);
     let (r, resp) = ui.allocate_exact_size(vec2(30.0 + g.size().x, 28.0), Sense::click());
     if resp.clicked() {
         *on = !*on;
     }
     let c = pos2(r.left() + 10.0, r.center().y);
     if *on {
-        ui.painter().circle_filled(c, 10.0, ACCENT);
-        ui.painter().text(c, Align2::CENTER_CENTER, egui_phosphor::regular::CHECK, regular(13.0), ON_ACCENT);
+        ui.painter().circle_filled(c, 10.0, pal().accent);
+        ui.painter().text(c, Align2::CENTER_CENTER, egui_phosphor::regular::CHECK, regular(13.0), pal().on_accent);
     } else {
-        ui.painter().circle_stroke(c, 9.5, Stroke::new(1.0, if resp.hovered() { ACCENT } else { FIELD_BORDER }));
+        ui.painter().circle_stroke(c, 9.5, Stroke::new(1.0, if resp.hovered() { pal().accent } else { pal().field_border }));
     }
-    ui.painter().galley(pos2(r.left() + 30.0, r.center().y - g.size().y / 2.0), g, TEXT);
+    ui.painter().galley(pos2(r.left() + 30.0, r.center().y - g.size().y / 2.0), g, pal().text);
     resp
 }
 
@@ -123,18 +124,28 @@ pub fn pills(ui: &mut Ui, options: &[&str], selected: &mut usize) -> bool {
     let mut changed = false;
     let w = ui.available_width();
     let (r, _) = ui.allocate_exact_size(vec2(w, 36.0), Sense::hover());
-    ui.painter().rect(r, 8, FIELD, Stroke::new(1.0, FIELD_BORDER), StrokeKind::Inside);
+    ui.painter().rect(r, 8, pal().field, Stroke::new(1.0, pal().field_border), StrokeKind::Inside);
     let pw = (w - 6.0) / options.len() as f32;
+    let pill = |x: f32| Rect::from_min_size(pos2(r.left() + 3.0 + x * pw, r.top() + 3.0), vec2(pw, 30.0));
+    let x = ui.ctx().animate_value_with_time(ui.scope_id().with("pills"), *selected as f32, 0.16);
     for (i, o) in options.iter().enumerate() {
-        let pr = Rect::from_min_size(pos2(r.left() + 3.0 + i as f32 * pw, r.top() + 3.0), vec2(pw, 30.0));
+        let resp = ui.interact(pill(i as f32), ui.scope_id().with(("pill", i, *o)), Sense::click());
+        if resp.hovered() && *selected != i {
+            ui.painter().rect_filled(pill(i as f32), 6, pal().hover);
+        }
+    }
+    let sr = pill(x);
+    ui.painter().add(epaint::Shadow { offset: [0, 1], blur: 6, spread: 0, color: Color32::from_black_alpha(90) }.as_shape(sr, 6));
+    ui.painter().rect(sr, 6, pal().accent, Stroke::new(1.0, pal().accent_hover), StrokeKind::Inside);
+    for (i, o) in options.iter().enumerate() {
+        let pr = pill(i as f32);
         let resp = ui.interact(pr, ui.scope_id().with(("pill", i, *o)), Sense::click());
         let sel = *selected == i;
-        if sel {
-            ui.painter().rect_filled(pr, 6, ACCENT_BG);
-        } else if resp.hovered() {
-            ui.painter().rect_filled(pr, 6, HOVER);
+        let on = (x - i as f32).abs() < 0.5;
+        ui.painter().text(pr.center(), Align2::CENTER_CENTER, *o, if on { semibold(13.0) } else { medium(13.0) }, if on { pal().on_accent } else { pal().text_soft });
+        if resp.hovered() {
+            ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
         }
-        ui.painter().text(pr.center(), Align2::CENTER_CENTER, *o, medium(13.0), if sel { ACCENT_SOFT } else { TEXT_SOFT });
         if resp.clicked() && !sel {
             *selected = i;
             changed = true;
@@ -167,14 +178,14 @@ pub fn select(ui: &mut Ui, id: Id, options: &[String], selected: Option<usize>, 
     let ctx = ui.ctx().clone();
     let mut st: SelState = ctx.data(|d| d.get_temp(id)).unwrap_or_default();
     let p = ui.painter();
-    p.rect(r, 8, FIELD, Stroke::new(1.0, if resp.hovered() || st.open { ACCENT } else { FIELD_BORDER }), StrokeKind::Inside);
+    p.rect(r, 8, pal().field, Stroke::new(1.0, if resp.hovered() || st.open { pal().accent } else { pal().field_border }), StrokeKind::Inside);
     let font = regular(14.0);
     let (label, color) = match selected.and_then(|i| options.get(i)) {
-        Some(s) => (s.as_str(), TEXT),
-        None => (placeholder, MUTED),
+        Some(s) => (s.as_str(), pal().text),
+        None => (placeholder, pal().muted),
     };
     p.text(pos2(r.left() + 12.0, r.center().y), Align2::LEFT_CENTER, fit(p, label, &font, r.width() - 40.0), font, color);
-    p.text(pos2(r.right() - 16.0, r.center().y), Align2::CENTER_CENTER, egui_phosphor::regular::CARET_DOWN, regular(13.0), TEXT_SOFT);
+    p.text(pos2(r.right() - 16.0, r.center().y), Align2::CENTER_CENTER, egui_phosphor::regular::CARET_DOWN, regular(13.0), pal().text_soft);
     if resp.clicked() {
         st = SelState { open: !st.open, focus: true, ..Default::default() };
     }
@@ -193,11 +204,11 @@ pub fn select(ui: &mut Ui, id: Id, options: &[String], selected: Option<usize>, 
         Area::new(id.with("popup")).order(Order::Tooltip).fixed_pos(pr.min).show(&ctx, |ui| {
             ui.allocate_rect(pr, Sense::click());
             let p = ui.painter().clone();
-            p.rect(pr, 8, SURFACE, Stroke::new(1.0, OUTLINE), StrokeKind::Inside);
+            p.rect(pr, 8, pal().surface, Stroke::new(1.0, pal().outline), StrokeKind::Inside);
             if searchable {
                 let sr = Rect::from_min_size(pr.min + vec2(6.0, 6.0), vec2(pr.width() - 12.0, 32.0));
-                p.rect(sr, 6, FIELD, Stroke::new(1.0, FIELD_BORDER), StrokeKind::Inside);
-                let te = ui.put(sr.shrink2(vec2(8.0, 0.0)), TextEdit::singleline(&mut st.search).hint_text(RichText::new("Tìm…").color(MUTED)).frame(Frame::NONE).font(regular(14.0)).align(Align2::LEFT_CENTER));
+                p.rect(sr, 6, pal().field, Stroke::new(1.0, pal().field_border), StrokeKind::Inside);
+                let te = ui.put(sr.shrink2(vec2(8.0, 0.0)), TextEdit::singleline(&mut st.search).hint_text(RichText::new("Tìm…").color(pal().muted)).frame(Frame::NONE).font(regular(14.0)).align(Align2::LEFT_CENTER));
                 if std::mem::take(&mut st.focus) {
                     te.request_focus();
                 }
@@ -212,7 +223,7 @@ pub fn select(ui: &mut Ui, id: Id, options: &[String], selected: Option<usize>, 
             st.scroll = st.scroll.clamp(0.0, (hits.len() as f32 * ROW - list_h).max(0.0));
             let lp = p.with_clip_rect(list);
             if hits.is_empty() {
-                lp.text(pos2(list.left() + 10.0, list.center().y), Align2::LEFT_CENTER, "Không có", regular(14.0), MUTED);
+                lp.text(pos2(list.left() + 10.0, list.center().y), Align2::LEFT_CENTER, "Không có", regular(14.0), pal().muted);
             }
             for (k, &i) in hits.iter().enumerate() {
                 let row = Rect::from_min_size(pos2(list.left(), list.top() + k as f32 * ROW - st.scroll), vec2(list.width(), ROW));
@@ -222,12 +233,12 @@ pub fn select(ui: &mut Ui, id: Id, options: &[String], selected: Option<usize>, 
                 let rr = ui.interact(row.intersect(list), id.with(("opt", i)), Sense::click());
                 let sel = selected == Some(i);
                 if sel {
-                    lp.rect_filled(row.shrink(1.0), 5, ACCENT_BG);
+                    lp.rect_filled(row.shrink(1.0), 5, pal().accent_bg);
                 } else if rr.hovered() {
-                    lp.rect_filled(row.shrink(1.0), 5, HOVER);
+                    lp.rect_filled(row.shrink(1.0), 5, pal().hover);
                 }
                 let f = regular(14.0);
-                lp.text(pos2(row.left() + 10.0, row.center().y), Align2::LEFT_CENTER, fit(&lp, &options[i], &f, row.width() - 20.0), f, if sel { ACCENT_SOFT } else { TEXT });
+                lp.text(pos2(row.left() + 10.0, row.center().y), Align2::LEFT_CENTER, fit(&lp, &options[i], &f, row.width() - 20.0), f, if sel { pal().accent_soft } else { pal().text });
                 if rr.clicked() {
                     picked = Some(i);
                 }
@@ -253,11 +264,12 @@ pub struct Confirm<A> {
     pub typed: Option<String>,
     pub input: String,
     pub then: A,
+    born: std::time::Instant,
 }
 
 impl<A> Confirm<A> {
     pub fn new(title: impl Into<String>, body: impl Into<String>, ok: &'static str, then: A) -> Self {
-        Confirm { title: title.into(), body: body.into(), ok, danger: true, typed: None, input: String::new(), then }
+        Confirm { title: title.into(), body: body.into(), ok, danger: true, typed: None, input: String::new(), then, born: std::time::Instant::now() }
     }
 
     pub fn typed(mut self, name: &str) -> Self {
@@ -269,24 +281,27 @@ impl<A> Confirm<A> {
     pub fn show(&mut self, ctx: &Context) -> Option<bool> {
         let screen = ctx.content_rect();
         let mut out = None;
+        let t = ease_in(ctx, self.born, 0.16);
         Area::new(Id::unique("confirm")).order(Order::Foreground).fixed_pos(screen.min).show(ctx, |ui| {
+            ui.multiply_opacity(t);
             if ui.allocate_rect(screen, Sense::click()).clicked() {
                 out = Some(false);
             }
             ui.painter().rect_filled(screen, 0, SCRIM);
             let w = 460.0;
-            let body = ui.painter().layout(self.body.clone(), regular(14.0), TEXT_SOFT, w - 92.0);
+            let body = ui.painter().layout(self.body.clone(), regular(14.0), pal().text_soft, w - 92.0);
             let extra = if self.typed.is_some() { 56.0 } else { 0.0 };
-            let m = Rect::from_center_size(screen.center(), vec2(w, 144.0 + body.size().y + extra));
+            let m = Rect::from_center_size(screen.center() + vec2(0.0, 10.0 * (1.0 - t)), vec2(w, 144.0 + body.size().y + extra));
             ui.interact(m, Id::unique("confirm_body"), Sense::click());
             let p = ui.painter();
-            p.rect(m, 14, DIALOG, Stroke::new(1.0, OUTLINE), StrokeKind::Inside);
-            let tone = if self.danger { DANGER } else { ACCENT };
+            p.add(epaint::Shadow { offset: [0, 8], blur: 32, spread: 0, color: Color32::from_black_alpha(120) }.as_shape(m, 14));
+            p.rect(m, 14, pal().dialog, Stroke::new(1.0, pal().outline), StrokeKind::Inside);
+            let tone = if self.danger { pal().danger } else { pal().accent };
             let ic = m.min + vec2(42.0, 46.0);
             p.circle_filled(ic, 17.0, tone.gamma_multiply(0.2));
             p.text(ic, Align2::CENTER_CENTER, egui_phosphor::regular::WARNING, regular(18.0), tone);
-            p.text(pos2(m.left() + 72.0, m.top() + 44.0), Align2::LEFT_CENTER, &self.title, semibold(16.0), TEXT);
-            p.galley(pos2(m.left() + 72.0, m.top() + 64.0), body.clone(), TEXT_SOFT);
+            p.text(pos2(m.left() + 72.0, m.top() + 44.0), Align2::LEFT_CENTER, &self.title, semibold(16.0), pal().text);
+            p.galley(pos2(m.left() + 72.0, m.top() + 64.0), body.clone(), pal().text_soft);
             let ok_enabled = self.typed.as_ref().is_none_or(|t| *t == self.input);
             if let Some(t) = &self.typed {
                 let fr = Rect::from_min_size(pos2(m.left() + 72.0, m.top() + 76.0 + body.size().y), vec2(w - 92.0, 38.0));
@@ -302,7 +317,7 @@ impl<A> Confirm<A> {
                 out = Some(false);
             }
             if !ok_enabled {
-                child.painter().rect_filled(ok.rect, 8, DIALOG.gamma_multiply(0.6));
+                child.painter().rect_filled(ok.rect, 8, pal().dialog.gamma_multiply(0.6));
             }
         });
         if ctx.input(|i| i.key_pressed(Key::Escape)) {

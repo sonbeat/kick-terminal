@@ -19,7 +19,9 @@ final class Store: ObservableObject {
     @Published var toast: String?
     @Published var busy = false
     @Published var email = UserDefaults.standard.string(forKey: "email") ?? ""
-    @Published var needsSetup = Keychain.get("session") == nil || Keychain.get("master") == nil
+    @Published var needsSetup = Keychain.get("session") == nil
+    @Published var needsMaster = false
+    private var migrate = false
 
     private let anchor = AuthAnchor()
     private var authSession: ASWebAuthenticationSession?
@@ -61,14 +63,33 @@ final class Store: ObservableObject {
             return
         }
         Keychain.set("session", token)
+        Keychain.delete("vkey")
         email = mail
         UserDefaults.standard.set(mail, forKey: "email")
         try? FileManager.default.removeItem(at: cache)
+        needsSetup = false
+        Task { await load() }
     }
 
+    // Chỉ dùng 1 lần cho vault cũ khoá bằng master password
     func unlock(_ master: String) async {
         Keychain.set("master", master)
-        if await edit({ _ in }) { needsSetup = false }
+        if await edit({ _ in }) {
+            Keychain.delete("master")
+            needsMaster = false
+            needsSetup = false
+        }
+    }
+
+    // Khoá vault server cấp theo tài khoản Google
+    private func vaultKey() async throws -> String {
+        if let k = Keychain.get("vkey") { return k }
+        let (code, d) = try await api("GET", "/vault/key")
+        guard code == 200, let k = (try? JSONSerialization.jsonObject(with: d) as? [String: Any])?["key"] as? String else {
+            throw KickError("Server không cấp khoá vault (\(code))")
+        }
+        Keychain.set("vkey", k)
+        return k
     }
 
     func logout() {
@@ -76,6 +97,7 @@ final class Store: ObservableObject {
         sessions = [:]
         Keychain.delete("session")
         Keychain.delete("master")
+        Keychain.delete("vkey")
         UserDefaults.standard.removeObject(forKey: "email")
         try? FileManager.default.removeItem(at: cache)
         email = ""
@@ -84,7 +106,10 @@ final class Store: ObservableObject {
     }
 
     func load() async {
-        do { vault = try await fetch(strict: false) } catch { self.error = error.localizedDescription }
+        do {
+            vault = try await fetch(strict: false)
+            if migrate { await edit { _ in } }
+        } catch { self.error = error.localizedDescription }
     }
 
     // pull → sửa → push. ponytail: ai ghi sau thắng, cần merge thì thêm ETag
@@ -96,11 +121,15 @@ final class Store: ObservableObject {
             var v = try await fetch(strict: true)
             try change(&v)
             let snapshot = v
-            let pass = Keychain.get("master") ?? ""
+            let pass = try await vaultKey()
             let text = try await Task.detached { try Crypto.seal(snapshot, pass) }.value
             try text.write(to: cache, atomically: true, encoding: .utf8)
             _ = try await api("PUT", "/vault", Data(text.utf8))
             vault = snapshot
+            if migrate {
+                migrate = false
+                Keychain.delete("master")
+            }
             return true
         } catch {
             self.error = error.localizedDescription
@@ -109,7 +138,7 @@ final class Store: ObservableObject {
     }
 
     private func fetch(strict: Bool) async throws -> Vault {
-        guard let pass = Keychain.get("master") else { throw KickError("Chưa nhập master password") }
+        let pass = try await vaultKey()
         var text: String?
         do {
             let (code, d) = try await api("GET", "/vault")
@@ -123,7 +152,15 @@ final class Store: ObservableObject {
             text = try? String(contentsOf: cache, encoding: .utf8)
         }
         guard let t = text else { return Vault() }
-        return try await Task.detached { try Crypto.open(t, pass) }.value
+        if let v = try? await Task.detached(operation: { try Crypto.open(t, pass) }).value { return v }
+        guard let m = Keychain.get("master") else {
+            needsMaster = true
+            needsSetup = true
+            throw KickError("Vault cũ khoá bằng master password, nhập một lần để chuyển")
+        }
+        let v = try await Task.detached { try Crypto.open(t, m) }.value
+        migrate = true
+        return v
     }
 
     private func api(_ method: String, _ path: String, _ body: Data? = nil) async throws -> (Int, Data) {

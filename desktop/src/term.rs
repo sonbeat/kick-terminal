@@ -1,10 +1,10 @@
 use crate::theme::*;
-use alacritty_terminal::event::{Event as TEvent, EventListener};
+use alacritty_terminal::event::{Event as TEvent, EventListener, WindowSize};
 use alacritty_terminal::grid::{Dimensions, Scroll};
 use alacritty_terminal::index::{Column, Line, Point, Side};
 use alacritty_terminal::selection::{Selection, SelectionType};
 use alacritty_terminal::term::{Config, Term, TermMode, cell::Flags, color::Colors};
-use alacritty_terminal::vte::ansi::{Color as TColor, CursorShape, NamedColor, Processor, Rgb};
+use alacritty_terminal::vte::ansi::{Color as TColor, CursorShape, Processor, Rgb};
 use eframe::egui::*;
 use kick::ssh;
 use kick::vault::{Host, Key as SshKey};
@@ -55,6 +55,7 @@ impl Dimensions for Size {
 #[derive(Default)]
 struct Extra {
     clip: Option<String>,
+    win: (u16, u16, u16, u16),
 }
 
 #[derive(Clone)]
@@ -68,6 +69,15 @@ impl EventListener for Listener {
         match e {
             TEvent::PtyWrite(s) => drop(self.tx.send(Cmd::Data(s.into_bytes()))),
             TEvent::ClipboardStore(_, s) => self.extra.lock().unwrap().clip = Some(s),
+            // tmux hỏi màu nền/chữ lúc attach, không trả lời thì nó chờ 5s mới gõ mượt
+            TEvent::ColorRequest(i, f) => {
+                let c = if i < 256 { indexed(i as u8) } else { named(i) };
+                drop(self.tx.send(Cmd::Data(f(Rgb { r: c.r(), g: c.g(), b: c.b() }).into_bytes())));
+            }
+            TEvent::TextAreaSizeRequest(f) => {
+                let (num_cols, num_lines, cell_width, cell_height) = self.extra.lock().unwrap().win;
+                drop(self.tx.send(Cmd::Data(f(WindowSize { num_lines, num_cols, cell_width, cell_height }).into_bytes())));
+            }
             _ => {}
         }
     }
@@ -157,6 +167,7 @@ impl Session {
             self.size = (cols, rows);
             term.resize(Size(cols, rows));
             self.tx.send(Cmd::Resize(cols as u16, rows as u16)).ok();
+            self.extra.lock().unwrap().win = (cols as u16, rows as u16, cw as u16, ch as u16);
         }
         let mode = *term.mode();
         let cell_at = |pos: Pos2, off: usize| {
@@ -278,7 +289,7 @@ impl Session {
         let content = term.renderable_content();
         let colors = content.colors;
         let sel = content.selection;
-        let bg0 = APP_BG;
+        let bg0 = pal().app_bg;
         p.rect_filled(rect, 0, bg0);
         let mut texts: Vec<(usize, usize, String, Color32, bool, Flags)> = vec![];
         for cell in content.display_iter {
@@ -296,7 +307,7 @@ impl Session {
                 fg = fg.gamma_multiply(0.66);
             }
             if sel.is_some_and(|s| s.contains(cell.point)) {
-                bg = ACCENT.gamma_multiply(0.45);
+                bg = pal().accent.gamma_multiply(0.45);
             }
             let w = if cell.flags.contains(Flags::WIDE_CHAR) { 2.0 } else { 1.0 };
             let at = origin + vec2(col as f32 * cw, row as f32 * ch);
@@ -323,10 +334,10 @@ impl Session {
             let at = origin + vec2(cur.point.column.0 as f32 * cw, (cur.point.line.0 + off as i32) as f32 * ch);
             let r = Rect::from_min_size(at, vec2(cw, ch));
             match (cur.shape, focused) {
-                (CursorShape::Beam, _) => drop(p.rect_filled(Rect::from_min_size(at, vec2(2.0, ch)), 0, ACCENT)),
-                (CursorShape::Underline, _) => drop(p.rect_filled(Rect::from_min_size(at + vec2(0.0, ch - 2.0), vec2(cw, 2.0)), 0, ACCENT)),
-                (_, true) => drop(p.rect_filled(r, 0, ACCENT)),
-                _ => drop(p.rect_stroke(r, 0, Stroke::new(1.0, ACCENT), StrokeKind::Inside)),
+                (CursorShape::Beam, _) => drop(p.rect_filled(Rect::from_min_size(at, vec2(2.0, ch)), 0, pal().accent)),
+                (CursorShape::Underline, _) => drop(p.rect_filled(Rect::from_min_size(at + vec2(0.0, ch - 2.0), vec2(cw, 2.0)), 0, pal().accent)),
+                (_, true) => drop(p.rect_filled(r, 0, pal().accent)),
+                _ => drop(p.rect_stroke(r, 0, Stroke::new(1.0, pal().accent), StrokeKind::Inside)),
             }
         }
         for (row, col, t, fg, b, style) in texts {
@@ -414,19 +425,24 @@ fn key_bytes(k: Key, m: Modifiers, app: bool) -> Option<Vec<u8>> {
 
 fn color(c: TColor, colors: &Colors) -> Color32 {
     let rgb = |Rgb { r, g, b }: Rgb| Color32::from_rgb(r, g, b);
-    match c {
+    let c = match c {
         TColor::Spec(x) => rgb(x),
-        TColor::Named(n) => colors[n].map(rgb).unwrap_or_else(|| named(n)),
+        TColor::Named(n) => colors[n].map(rgb).unwrap_or_else(|| named(n as usize)),
         TColor::Indexed(i) => colors[i as usize].map(rgb).unwrap_or_else(|| indexed(i)),
+    };
+    if pal().mono {
+        let [r, g, b, _] = c.to_array();
+        return Color32::from_gray(((r as u32 * 299 + g as u32 * 587 + b as u32 * 114) / 1000) as u8);
     }
+    c
 }
 
-fn named(n: NamedColor) -> Color32 {
-    match n as usize {
+fn named(n: usize) -> Color32 {
+    match n {
         i @ 0..16 => hex(ANSI[i]),
         256 | 267 => FG,
-        257 => APP_BG,
-        258 => ACCENT,
+        257 => pal().app_bg,
+        258 => pal().accent,
         i @ 259..=266 => hex(ANSI[i - 259]).gamma_multiply(0.66),
         _ => FG.gamma_multiply(0.66),
     }
@@ -521,11 +537,16 @@ async fn once(h: &Host, k: Option<&SshKey>, rx: &mut UnboundedReceiver<Cmd>, emu
             },
             m = c.wait() => match m {
                 Some(ChannelMsg::Data { data }) | Some(ChannelMsg::ExtendedData { data, .. }) => {
-                    let mut g = emu.lock().unwrap();
-                    let Emu { term, parser } = &mut *g;
-                    parser.advance(term, &data);
-                    drop(g);
+                    {
+                        let mut g = emu.lock().unwrap();
+                        let Emu { term, parser } = &mut *g;
+                        parser.advance(term, &data);
+                    }
                     ctx.request_repaint();
+                    // XTVERSION: alacritty không trả lời, tmux chờ
+                    if data.windows(4).any(|w| w == b"\x1b[>q") || data.windows(5).any(|w| w == b"\x1b[>0q") {
+                        c.data(&b"\x1bP>|KICK Terminal\x1b\\"[..]).await?;
+                    }
                 }
                 Some(ChannelMsg::ExitStatus { .. } | ChannelMsg::ExitSignal { .. } | ChannelMsg::Close) => return Ok(false),
                 Some(_) => {}

@@ -6,6 +6,7 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -30,7 +31,7 @@ const (
 
 type srv struct {
 	webURL, clientID, clientSecret string
-	secret                         []byte
+	secret, vaultSecret            []byte
 	allowed, admins                []string
 	store                          *minio.Client
 	bucket                         string
@@ -51,17 +52,18 @@ func list(k string) []string {
 
 func main() {
 	s := &srv{
-		webURL:        strings.TrimRight(strings.Split(env("WEB_URL"), ",")[0], "/"),
-		clientID:      env("GOOGLE_CLIENT_ID"),
-		clientSecret:  env("GOOGLE_CLIENT_SECRET"),
-		secret:        []byte(env("SESSION_SECRET")),
-		allowed:       list("ALLOWED_EMAILS"),
-		admins:        list("OWNER_ADMIN"),
-		bucket:        env("R2_BUCKET"),
-		http:          &http.Client{Timeout: 30 * time.Second},
+		webURL:       strings.TrimRight(strings.Split(env("WEB_URL"), ",")[0], "/"),
+		clientID:     env("GOOGLE_CLIENT_ID"),
+		clientSecret: env("GOOGLE_CLIENT_SECRET"),
+		secret:       []byte(env("SESSION_SECRET")),
+		vaultSecret:  []byte(env("VAULT_SECRET")),
+		allowed:      list("ALLOWED_EMAILS"),
+		admins:       list("OWNER_ADMIN"),
+		bucket:       env("R2_BUCKET"),
+		http:         &http.Client{Timeout: 30 * time.Second},
 	}
-	if len(s.secret) < 32 || s.webURL == "" || s.bucket == "" {
-		log.Fatal("thiếu env: WEB_URL, SESSION_SECRET (>=32), R2_*")
+	if len(s.secret) < 32 || len(s.vaultSecret) < 32 || s.webURL == "" || s.bucket == "" {
+		log.Fatal("thiếu env: WEB_URL, SESSION_SECRET (>=32), VAULT_SECRET (>=32), R2_*")
 	}
 	if s.clientID == "" || s.clientSecret == "" {
 		log.Println("chưa có GOOGLE_CLIENT_ID/SECRET, đăng nhập sẽ báo lỗi 503")
@@ -87,6 +89,7 @@ func (s *srv) routes() http.Handler {
 	m.HandleFunc("GET /api/v1/auth/google/callback", s.authCallback)
 	m.HandleFunc("GET /api/v1/me", s.user(s.me))
 	m.HandleFunc("GET /api/v1/vault", s.user(s.getVault))
+	m.HandleFunc("GET /api/v1/vault/key", s.user(s.vaultKeyFor))
 	m.HandleFunc("PUT /api/v1/vault", s.user(s.putVault))
 	m.HandleFunc("GET /api/v1/admin/accounts", s.user(s.admin(s.accounts)))
 	m.HandleFunc("DELETE /api/v1/admin/accounts/{email}", s.user(s.admin(s.deleteAccount)))
@@ -99,7 +102,9 @@ func send(w http.ResponseWriter, code int, v any) {
 	json.NewEncoder(w).Encode(v)
 }
 
-func fail(w http.ResponseWriter, code int, msg string) { send(w, code, map[string]string{"error": msg}) }
+func fail(w http.ResponseWriter, code int, msg string) {
+	send(w, code, map[string]string{"error": msg})
+}
 
 func oops(w http.ResponseWriter, err error) {
 	log.Println("lỗi:", err)
@@ -289,6 +294,15 @@ func (s *srv) me(w http.ResponseWriter, r *http.Request, email string) {
 }
 
 func vaultKey(email string) string { return "vaults/" + email + ".kick" }
+
+// Khoá mã hoá vault của từng account: đăng nhập Google là mở được, không cần master password.
+// Đổi VAULT_SECRET = mọi vault không mở được nữa.
+func (s *srv) vaultKeyFor(w http.ResponseWriter, r *http.Request, email string) {
+	m := hmac.New(sha256.New, s.vaultSecret)
+	m.Write([]byte("kick-vault-v1:" + email))
+	w.Header().Set("Cache-Control", "no-store")
+	send(w, 200, map[string]string{"key": hex.EncodeToString(m.Sum(nil))})
+}
 
 func (s *srv) getVault(w http.ResponseWriter, r *http.Request, email string) {
 	obj, err := s.store.GetObject(r.Context(), s.bucket, vaultKey(email), minio.GetObjectOptions{})

@@ -17,6 +17,7 @@ import (
 func testSrv() *srv {
 	return &srv{
 		secret:       []byte(strings.Repeat("k", 32)),
+		vaultSecret:  []byte(strings.Repeat("v", 32)),
 		allowed:      []string{"@kick.vn", "a@x.com"},
 		admins:       []string{"boss@x.com"},
 		clientID:     "cid",
@@ -152,6 +153,15 @@ func TestVaultE2E(t *testing.T) {
 	}
 	c, b = call("GET", "/api/v1/vault", "ai@kick.vn", "")
 	expect(404, c, b, "account khác không thấy vault của a")
+	c, k1 := call("GET", "/api/v1/vault/key", "a@x.com", "")
+	expect(200, c, k1, "khoá vault")
+	_, k2 := call("GET", "/api/v1/vault/key", "a@x.com", "")
+	_, k3 := call("GET", "/api/v1/vault/key", "ai@kick.vn", "")
+	if k1 != k2 || k1 == k3 || len(k1) < 70 {
+		t.Fatal("khoá vault phải cố định theo account, khác account khác khoá:", k1, k3)
+	}
+	c, b = call("GET", "/api/v1/vault/key", "", "")
+	expect(401, c, b, "khoá vault không token")
 	c, b = call("GET", "/api/v1/me", "boss@x.com", "")
 	expect(200, c, b, "me")
 	if !strings.Contains(b, `"is_admin":true`) {

@@ -1,6 +1,6 @@
 use kick::{ssh, vault};
 
-use anyhow::{Context, Result, anyhow, bail};
+use anyhow::{Result, anyhow, bail};
 use dialoguer::{Confirm, FuzzySelect, Input, Password, Select};
 use vault::{DEFAULT_MODEL, Host, Vault};
 
@@ -15,7 +15,7 @@ kick push-key <key> <vps> cài key lên VPS rồi chuyển VPS sang dùng key
 kick pub <key>           in public key
 kick ai <câu hỏi>        hỏi AI (OpenRouter)
 kick ai-key              nhập OpenRouter key + model (lưu vault)
-kick login               đăng nhập Google + master password
+kick login               đăng nhập Google
 kick accounts [rm <email>]  (admin) xem / xoá vault các account";
 
 #[tokio::main]
@@ -42,7 +42,7 @@ fn own_console() -> bool {
 }
 
 async fn menu() -> Result<()> {
-    if vault::get_secret("session").is_none() || !vault::has_master() {
+    if vault::get_secret("session").is_none() {
         login()?;
     }
     loop {
@@ -144,15 +144,13 @@ async fn connect(v: &Vault, name: &str) -> Result<()> {
 fn login() -> Result<()> {
     let email = vault::login()?;
     println!("đã đăng nhập: {email}");
-    let keep = vault::has_master();
-    let m = Password::new()
-        .with_prompt(if keep { "Master password (Enter = giữ nguyên)" } else { "Master password (mọi máy dùng chung, quên là mất vault)" })
-        .allow_empty_password(keep)
-        .interact()?;
-    if !m.is_empty() {
-        vault::set_secret("master", &m)?;
-    }
-    let v = vault::load_fresh().context("master password không khớp vault trên cloud")?;
+    let v = match vault::load_fresh() {
+        Err(e) if e.to_string().contains(vault::NEED_MASTER) => {
+            vault::set_secret("master", &Password::new().with_prompt(vault::NEED_MASTER).interact()?)?;
+            vault::load_fresh()?
+        }
+        r => r?,
+    };
     vault::save(&v)?;
     profiles(&v);
     println!("xong. {} VPS, {} key", v.hosts.len(), v.keys.len());

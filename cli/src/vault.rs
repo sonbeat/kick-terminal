@@ -5,7 +5,9 @@ use base64::{Engine, engine::general_purpose::STANDARD as B64};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
-pub const ITER: u32 = 600_000;
+// Khoá vault là 256-bit ngẫu nhiên từ server nên không cần PBKDF2 nặng; vault cũ vẫn đọc theo iter trong envelope
+pub const ITER: u32 = 1_000;
+pub const NEED_MASTER: &str = "vault cũ khoá bằng master password, nhập một lần để chuyển sang khoá tài khoản";
 pub const DEFAULT_MODEL: &str = "anthropic/claude-sonnet-5.5";
 
 #[derive(Serialize, Deserialize, Default, Clone)]
@@ -78,7 +80,7 @@ pub fn open(text: &str, pass: &str) -> Result<Vault> {
     let cipher = Aes256Gcm::new_from_slice(&derive(pass, &B64.decode(e.salt)?, e.iter))?;
     let pt = cipher
         .decrypt(&Nonce::try_from(&data[..12])?, &data[12..])
-        .map_err(|_| anyhow!("sai master password"))?;
+        .map_err(|_| anyhow!("sai khoá vault"))?;
     Ok(serde_json::from_slice(&pt)?)
 }
 
@@ -113,6 +115,7 @@ pub fn email() -> Option<String> {
 pub fn logout() {
     del_secret("session");
     del_secret("master");
+    del_secret("vkey");
     std::fs::remove_file(dir().join("email")).ok();
     std::fs::remove_file(dir().join("vault.kick")).ok();
 }
@@ -140,13 +143,34 @@ pub fn api() -> String {
     std::env::var("KICK_API").unwrap_or_else(|_| "https://terminal.kick.vn".into()).trim_end_matches('/').to_string()
 }
 
-fn master() -> Result<String> {
-    get_secret("master").ok_or_else(|| anyhow!("chưa có master password, chạy: kick login"))
+// Khoá vault server cấp theo tài khoản Google, cache trong keyring
+fn key() -> Result<String> {
+    if let Some(k) = get_secret("vkey") {
+        return Ok(k);
+    }
+    let (code, text) = call("GET", "/vault/key", None)?;
+    let v: serde_json::Value = serde_json::from_str(&text).unwrap_or_default();
+    let k = v["key"].as_str().filter(|_| code == 200).ok_or_else(|| anyhow!("server không cấp khoá vault ({code})"))?;
+    set_secret("vkey", k)?;
+    Ok(k.into())
 }
 
-pub fn has_master() -> bool {
-    get_secret("master").is_some()
+// Vault cũ khoá bằng master password: mở bằng master rồi lưu lại bằng khoá tài khoản
+fn open_any(text: &str, key: &str) -> Result<Vault> {
+    if let Ok(v) = open(text, key) {
+        return Ok(v);
+    }
+    let m = get_secret("master").ok_or_else(|| anyhow!(NEED_MASTER))?;
+    let v = open(text, &m).map_err(|_| {
+        del_secret("master");
+        anyhow!("sai master password")
+    })?;
+    if save(&v).is_ok() {
+        del_secret("master");
+    }
+    Ok(v)
 }
+
 
 fn msg(body: &str) -> String {
     serde_json::from_str::<serde_json::Value>(body).ok().and_then(|v| v["error"].as_str().map(String::from)).unwrap_or_else(|| body.chars().take(200).collect())
@@ -227,6 +251,7 @@ pub fn login() -> Result<String> {
         };
         done(&mut s, "Đăng nhập xong, quay lại terminal");
         set_secret("session", token)?;
+        del_secret("vkey");
         std::fs::write(dir().join("email"), email)?;
         std::fs::remove_file(dir().join("vault.kick")).ok();
         return Ok(email.clone());
@@ -274,7 +299,7 @@ pub fn load_fresh() -> Result<Vault> {
 }
 
 fn load_mode(strict: bool) -> Result<Vault> {
-    let pass = master()?;
+    let pass = key()?;
     let cache = dir().join("vault.kick");
     let text = match pull() {
         Ok(Some(t)) => {
@@ -289,14 +314,14 @@ fn load_mode(strict: bool) -> Result<Vault> {
         }
     };
     match text {
-        Some(t) => open(&t, &pass),
+        Some(t) => open_any(&t, &pass),
         None => Ok(Vault::default()),
     }
 }
 
 // ponytail: pull → sửa → push, ai ghi sau thắng; cần merge thì thêm If-Match ETag
 pub fn save(v: &Vault) -> Result<()> {
-    let text = seal(v, &master()?)?;
+    let text = seal(v, &key()?)?;
     std::fs::write(dir().join("vault.kick"), &text)?;
     push(&text)
 }

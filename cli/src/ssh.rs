@@ -7,7 +7,7 @@ use std::time::Duration;
 use tokio::sync::mpsc;
 
 pub const TMUX: &str = "command -v tmux >/dev/null || for p in apt-get dnf yum apk; do command -v $p >/dev/null && { $p install -y tmux || sudo -n $p install -y tmux; } >/dev/null 2>&1 && break; done; \
-command -v tmux >/dev/null && exec tmux -u new -A -s kick \\; set -g mouse on \\; set -g history-limit 50000; exec $SHELL -l";
+command -v tmux >/dev/null && exec tmux -u new -A -s kick \\; set -g mouse on \\; set -g history-limit 50000 \\; set -sg escape-time 10; exec $SHELL -l";
 
 pub struct Trust;
 

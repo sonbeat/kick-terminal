@@ -1,35 +1,140 @@
 use eframe::egui::*;
-use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+use std::sync::{Arc, LazyLock};
 
 pub const fn hex(c: u32) -> Color32 {
     Color32::from_rgb((c >> 16) as u8, (c >> 8) as u8, c as u8)
 }
 
-// Token KICK dark, cùng bảng với KICK DAW
-pub const APP_BG: Color32 = hex(0x131313);
-pub const WORKSPACE: Color32 = hex(0x161616);
-pub const SURFACE: Color32 = hex(0x1d1d1d);
-pub const DIALOG: Color32 = hex(0x171717);
-pub const HOVER: Color32 = hex(0x232323);
-pub const FIELD: Color32 = hex(0x272727);
-pub const FIELD_BORDER: Color32 = hex(0x404040);
-pub const BORDER: Color32 = hex(0x2b2b2b);
-pub const OUTLINE: Color32 = hex(0x3a3a3a);
-pub const ACCENT: Color32 = hex(0x7c6dff);
-pub const ACCENT_HOVER: Color32 = hex(0x8d80ff);
-pub const ACCENT_SOFT: Color32 = hex(0xb8adff);
-pub const ACCENT_BG: Color32 = hex(0x291f3b);
-pub const ON_ACCENT: Color32 = Color32::BLACK;
-pub const DANGER: Color32 = hex(0xe5484d);
-pub const DANGER_HOVER: Color32 = hex(0xf0595e);
-pub const OK: Color32 = hex(0x59d685);
-pub const WARN: Color32 = hex(0xf0c674);
-pub const TEXT: Color32 = hex(0xfefefe);
-pub const TEXT_SOFT: Color32 = hex(0xb4b4b4);
-pub const MUTED: Color32 = hex(0x919191);
 pub const SCRIM: Color32 = Color32::from_black_alpha(140);
+pub const ICON_COLORS: [u32; 8] = [0xffffff, 0x7c6dff, 0x4c8dff, 0x3ecf8e, 0xffd23f, 0xff8a3d, 0xff5c9a, 0xe5484d];
 
-pub fn install(ctx: &Context) {
+pub struct Pal {
+    pub name: &'static str,
+    pub mono: bool,
+    pub app_bg: Color32,
+    pub workspace: Color32,
+    pub surface: Color32,
+    pub dialog: Color32,
+    pub hover: Color32,
+    pub field: Color32,
+    pub field_border: Color32,
+    pub border: Color32,
+    pub outline: Color32,
+    pub accent: Color32,
+    pub accent_hover: Color32,
+    pub accent_soft: Color32,
+    pub accent_bg: Color32,
+    pub on_accent: Color32,
+    pub danger: Color32,
+    pub danger_hover: Color32,
+    pub ok: Color32,
+    pub warn: Color32,
+    pub text: Color32,
+    pub text_soft: Color32,
+    pub muted: Color32,
+}
+
+// Nền tối KICK DAW, chỉ đổi màu nhấn
+fn dark(name: &'static str, accent: u32) -> Pal {
+    let a = hex(accent);
+    Pal {
+        name,
+        mono: false,
+        app_bg: hex(0x131313),
+        workspace: hex(0x161616),
+        surface: hex(0x1d1d1d),
+        dialog: hex(0x171717),
+        hover: hex(0x232323),
+        field: hex(0x272727),
+        field_border: hex(0x404040),
+        border: hex(0x2b2b2b),
+        outline: hex(0x3a3a3a),
+        accent: a,
+        accent_hover: a.lerp_to_gamma(Color32::WHITE, 0.14),
+        accent_soft: a.lerp_to_gamma(Color32::WHITE, 0.45),
+        accent_bg: a.lerp_to_gamma(hex(0x161616), 0.8),
+        on_accent: Color32::BLACK,
+        danger: hex(0xe5484d),
+        danger_hover: hex(0xf0595e),
+        ok: hex(0x59d685),
+        warn: hex(0xf0c674),
+        text: hex(0xfefefe),
+        text_soft: hex(0xb4b4b4),
+        muted: hex(0x919191),
+    }
+}
+
+fn mono() -> Pal {
+    Pal {
+        mono: true,
+        app_bg: Color32::BLACK,
+        workspace: hex(0x080808),
+        surface: hex(0x101010),
+        dialog: hex(0x0c0c0c),
+        hover: hex(0x1a1a1a),
+        field: hex(0x141414),
+        field_border: hex(0x3a3a3a),
+        border: hex(0x222222),
+        outline: hex(0x333333),
+        accent_hover: hex(0xd9d9d9),
+        accent_soft: Color32::WHITE,
+        accent_bg: hex(0x262626),
+        ok: Color32::WHITE,
+        warn: hex(0x8a8a8a),
+        text: Color32::WHITE,
+        text_soft: hex(0xb0b0b0),
+        muted: hex(0x7a7a7a),
+        ..dark("Đen trắng", 0xffffff)
+    }
+}
+
+pub static PALS: LazyLock<Vec<Pal>> = LazyLock::new(|| vec![dark("KICK", 0x7c6dff), mono(), dark("Xanh dương", 0x4c8dff), dark("Xanh lá", 0x3ecf8e), dark("Cam", 0xff8a3d), dark("Hồng", 0xff5c9a)]);
+static THEME: AtomicUsize = AtomicUsize::new(0);
+
+pub fn pal() -> &'static Pal {
+    &PALS[THEME.load(Relaxed).min(PALS.len() - 1)]
+}
+
+pub fn theme() -> usize {
+    THEME.load(Relaxed)
+}
+
+/// (theme, icon) lưu ở ~/.kick/look
+pub fn prefs() -> (usize, usize) {
+    let s = std::fs::read_to_string(kick::vault::dir().join("look")).unwrap_or_default();
+    let mut it = s.split_whitespace().map(|x| x.parse().unwrap_or(0));
+    (it.next().unwrap_or(0).min(PALS.len() - 1), it.next().unwrap_or(0).min(ICON_COLORS.len() - 1))
+}
+
+pub fn save_prefs(theme: usize, icon: usize) {
+    std::fs::write(kick::vault::dir().join("look"), format!("{theme} {icon}")).ok();
+}
+
+pub fn set_theme(ctx: &Context, i: usize) {
+    THEME.store(i, Relaxed);
+    let c = pal();
+    ctx.all_styles_mut(|s| {
+        let v = &mut s.visuals;
+        *v = Visuals::dark();
+        v.panel_fill = c.app_bg;
+        v.window_fill = c.surface;
+        v.window_stroke = Stroke::new(1.0, c.outline);
+        v.extreme_bg_color = c.field;
+        v.override_text_color = Some(c.text);
+        v.selection.bg_fill = c.accent.gamma_multiply(0.5);
+        v.text_cursor.stroke.color = c.accent;
+        v.widgets.inactive.weak_bg_fill = Color32::TRANSPARENT;
+        v.widgets.inactive.bg_stroke = Stroke::NONE;
+        v.widgets.hovered.weak_bg_fill = c.hover;
+        v.widgets.hovered.bg_stroke = Stroke::NONE;
+        v.widgets.open.weak_bg_fill = c.hover;
+        v.widgets.active.weak_bg_fill = c.outline;
+    });
+    ctx.request_repaint();
+}
+
+pub fn install(ctx: &Context, theme: usize) {
     let mut f = FontDefinitions::default();
     let fonts: [(&str, &'static [u8]); 5] = [
         ("regular", include_bytes!("../assets/GoogleSansFlex-Regular.ttf")),
@@ -68,27 +173,23 @@ pub fn install(ctx: &Context) {
         s.spacing.button_padding = vec2(10.0, 5.0);
         s.spacing.interact_size.y = 26.0;
         s.spacing.menu_margin = Margin::same(6);
-        let v = &mut s.visuals;
-        *v = Visuals::dark();
-        v.panel_fill = APP_BG;
-        v.window_fill = SURFACE;
-        v.window_stroke = Stroke::new(1.0, OUTLINE);
-        v.extreme_bg_color = FIELD;
-        v.override_text_color = Some(TEXT);
-        v.selection.bg_fill = ACCENT.gamma_multiply(0.6);
-        v.widgets.inactive.weak_bg_fill = Color32::TRANSPARENT;
-        v.widgets.inactive.bg_stroke = Stroke::NONE;
-        v.widgets.hovered.weak_bg_fill = HOVER;
-        v.widgets.hovered.bg_stroke = Stroke::NONE;
-        v.widgets.open.weak_bg_fill = HOVER;
-        v.widgets.active.weak_bg_fill = OUTLINE;
     });
+    set_theme(ctx, theme);
 }
 
 /// Logo chữ KICK, cao `h`
 pub fn logo(ui: &Ui, center: Pos2, h: f32, color: Color32) {
     let r = Rect::from_center_size(center, vec2(h * 1320.0 / 582.0, h));
     Image::new(include_image!("../../assets/kick-w.svg")).tint(color).fit_to_exact_size(r.size()).paint_at(ui, r);
+}
+
+/// Độ 0..1 chạy dần từ lúc `since`, tự xin vẽ lại
+pub fn ease_in(ctx: &Context, since: std::time::Instant, secs: f32) -> f32 {
+    let t = (since.elapsed().as_secs_f32() / secs).min(1.0);
+    if t < 1.0 {
+        ctx.request_repaint();
+    }
+    emath::easing::cubic_out(t)
 }
 
 pub fn regular(s: f32) -> FontId {

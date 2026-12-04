@@ -36,7 +36,7 @@ struct Vault: Codable {
 
 // Cùng định dạng với kick CLI (Rust): PBKDF2-SHA256 600k + AES-256-GCM, data = nonce|ct|tag
 enum Crypto {
-    static let iter = 600_000
+    static let iter = 1_000
     struct Envelope: Codable { var v: Int; var salt: String; var iter: Int; var data: String }
 
     static func derive(_ pass: String, _ salt: Data, _ iter: Int) -> SymmetricKey {
@@ -60,7 +60,7 @@ enum Crypto {
         guard let salt = Data(base64Encoded: e.salt), let data = Data(base64Encoded: e.data) else { throw KickError("Vault hỏng") }
         let plain: Data
         do { plain = try AES.GCM.open(AES.GCM.SealedBox(combined: data), using: derive(pass, salt, e.iter)) }
-        catch { throw KickError("Sai master password") }
+        catch { throw KickError("Sai khoá vault") }
         return try JSONDecoder().decode(Vault.self, from: plain)
     }
 }

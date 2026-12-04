@@ -466,11 +466,12 @@ struct LoginView: View {
 
     var body: some View {
         VStack(spacing: 14) {
-            Text("KICK Terminal").font(.largeTitle.weight(.bold)).padding(.bottom, 12)
-            if store.email.isEmpty {
+            Text("KICK").font(.largeTitle.weight(.heavy)).padding(.bottom, 12)
+            if !store.needsMaster {
                 Button("Đăng nhập bằng Google") { store.login() }.buttonStyle(KickButton())
             } else {
                 Text(store.email).foregroundStyle(Theme.fgMuted)
+                Text("Vault cũ: nhập master password một lần").foregroundStyle(Theme.fgMuted)
                 SecureField("Master password", text: $master)
                     .textFieldStyle(.plain)
                     .padding(12)
