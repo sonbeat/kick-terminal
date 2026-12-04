@@ -1,0 +1,6 @@
+cli/target/
+apple/*.xcodeproj/
+apple/build/
+server/.env
+.env
+.DS_Store

@@ -1,0 +1,26 @@
+[package]
+name = "kick"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+aes-gcm = "0.11.1"
+anyhow = "1.0.105"
+base64 = "0.23.1"
+crossterm = "0.29.0"
+dialoguer = { version = "0.12.0", features = ["fuzzy-select"] }
+keyring = "4.2.0"
+pbkdf2 = "0.13.0"
+rand = "0.10.4"
+russh = { version = "0.65.4", default-features = false, features = ["ring", "rsa", "flate2"] }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+sha2 = "0.11.3"
+tokio = { version = "1.54.1", features = ["full"] }
+ureq = { version = "3.5.2", features = ["json"] }
+
+[target."cfg(windows)".dependencies]
+windows-sys = { version = "0.101.0", features = ["Win32_System_Console", "Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_IO"] }
+
+[profile.release]
+strip = true

@@ -1,0 +1,300 @@
+use aes_gcm::aead::{Aead, KeyInit};
+use aes_gcm::{Aes256Gcm, Nonce};
+use anyhow::{Context, Result, anyhow, bail};
+use base64::{Engine, engine::general_purpose::STANDARD as B64};
+use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
+
+pub const ITER: u32 = 600_000;
+pub const DEFAULT_MODEL: &str = "anthropic/claude-sonnet-5.5";
+
+#[derive(Serialize, Deserialize, Default, Clone)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Vault {
+    pub hosts: Vec<Host>,
+    pub keys: Vec<Key>,
+    pub openrouter_key: String,
+    pub model: String,
+}
+
+#[derive(Serialize, Deserialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct Host {
+    pub name: String,
+    pub host: String,
+    pub port: u16,
+    pub user: String,
+    #[serde(default)]
+    pub password: String,
+    #[serde(default)]
+    pub key: String,
+    #[serde(default = "yes")]
+    pub tmux: bool,
+}
+
+fn yes() -> bool {
+    true
+}
+
+#[derive(Serialize, Deserialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct Key {
+    pub name: String,
+    pub private_key: String,
+    pub public_key: String,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Envelope {
+    v: u32,
+    salt: String,
+    iter: u32,
+    data: String,
+}
+
+fn derive(pass: &str, salt: &[u8], iter: u32) -> [u8; 32] {
+    let mut k = [0u8; 32];
+    pbkdf2::pbkdf2_hmac::<sha2::Sha256>(pass.as_bytes(), salt, iter, &mut k);
+    k
+}
+
+pub fn seal(v: &Vault, pass: &str) -> Result<String> {
+    let salt: [u8; 16] = rand::random();
+    let nonce: [u8; 12] = rand::random();
+    let cipher = Aes256Gcm::new_from_slice(&derive(pass, &salt, ITER))?;
+    let ct = cipher
+        .encrypt(&Nonce::try_from(&nonce[..])?, serde_json::to_vec(v)?.as_slice())
+        .map_err(|_| anyhow!("mã hoá lỗi"))?;
+    let data = [&nonce[..], &ct].concat();
+    Ok(serde_json::to_string(&Envelope { v: 1, salt: B64.encode(salt), iter: ITER, data: B64.encode(data) })?)
+}
+
+pub fn open(text: &str, pass: &str) -> Result<Vault> {
+    let e: Envelope = serde_json::from_str(text).context("vault hỏng")?;
+    let data = B64.decode(e.data)?;
+    if data.len() < 28 {
+        bail!("vault hỏng");
+    }
+    let cipher = Aes256Gcm::new_from_slice(&derive(pass, &B64.decode(e.salt)?, e.iter))?;
+    let pt = cipher
+        .decrypt(&Nonce::try_from(&data[..12])?, &data[12..])
+        .map_err(|_| anyhow!("sai master password"))?;
+    Ok(serde_json::from_slice(&pt)?)
+}
+
+pub fn dir() -> PathBuf {
+    let d = std::env::home_dir().expect("no home").join(".kick");
+    std::fs::create_dir_all(&d).ok();
+    d
+}
+
+fn secret(name: &str) -> Result<keyring::Entry> {
+    Ok(keyring::Entry::new("kick-terminal", name)?)
+}
+
+pub fn get_secret(name: &str) -> Option<String> {
+    secret(name).ok()?.get_password().ok()
+}
+
+pub fn set_secret(name: &str, val: &str) -> Result<()> {
+    Ok(secret(name)?.set_password(val)?)
+}
+
+pub fn api() -> String {
+    std::env::var("KICK_API").unwrap_or_else(|_| "https://terminal.kick.vn".into()).trim_end_matches('/').to_string()
+}
+
+fn master() -> Result<String> {
+    get_secret("master").ok_or_else(|| anyhow!("chưa có master password, chạy: kick login"))
+}
+
+pub fn has_master() -> bool {
+    get_secret("master").is_some()
+}
+
+fn msg(body: &str) -> String {
+    serde_json::from_str::<serde_json::Value>(body).ok().and_then(|v| v["error"].as_str().map(String::from)).unwrap_or_else(|| body.chars().take(200).collect())
+}
+
+// Gọi backend /api/v1 kèm token đăng nhập Google
+pub fn call(method: &str, path: &str, body: Option<&str>) -> Result<(u16, String)> {
+    let token = get_secret("session").ok_or_else(|| anyhow!("chưa đăng nhập, chạy: kick login"))?;
+    let url = format!("{}/api/v1{path}", api());
+    let auth = format!("Bearer {token}");
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .http_status_as_error(false)
+        .timeout_global(Some(std::time::Duration::from_secs(120)))
+        .build()
+        .into();
+    let mut res = match method {
+        "GET" => agent.get(&url).header("Authorization", &auth).call()?,
+        "DELETE" => agent.delete(&url).header("Authorization", &auth).call()?,
+        m => {
+            let r = if m == "PUT" { agent.put(&url) } else { agent.post(&url) };
+            r.header("Authorization", &auth).header("Content-Type", "application/json").send(body.unwrap_or(""))?
+        }
+    };
+    let code = res.status().as_u16();
+    let text = res.body_mut().read_to_string()?;
+    match code {
+        401 => bail!("phiên đăng nhập hết hạn hoặc bị thu hồi, chạy: kick login"),
+        200 | 404 => Ok((code, text)),
+        c => bail!("server lỗi {c}: {}", msg(&text)),
+    }
+}
+
+fn pull() -> Result<Option<String>> {
+    let (code, text) = call("GET", "/vault", None)?;
+    Ok((code == 200).then_some(text))
+}
+
+fn push(body: &str) -> Result<()> {
+    call("PUT", "/vault", Some(body)).map(|_| ())
+}
+
+// Mở trình duyệt đăng nhập Google, nhận token qua 127.0.0.1
+pub fn login() -> Result<String> {
+    use std::io::{Read, Write};
+    let l = std::net::TcpListener::bind("127.0.0.1:0")?;
+    let url = format!("{}/api/v1/auth/google?redirect=http://127.0.0.1:{}/cb", api(), l.local_addr()?.port());
+    println!("Đăng nhập Google trong trình duyệt (không tự mở thì bấm link):\n{url}");
+    open_browser(&url);
+    loop {
+        let (mut s, _) = l.accept()?;
+        let mut buf = [0u8; 8192];
+        let n = s.read(&mut buf)?;
+        let req = String::from_utf8_lossy(&buf[..n]);
+        let path = req.split_whitespace().nth(1).unwrap_or("");
+        if !path.starts_with("/cb") {
+            s.write_all(b"HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n").ok();
+            continue;
+        }
+        let q: std::collections::HashMap<String, String> = path
+            .split_once('?')
+            .map_or("", |x| x.1)
+            .split('&')
+            .filter_map(|kv| kv.split_once('='))
+            .map(|(k, v)| (k.to_string(), pct(v)))
+            .collect();
+        let done = |s: &mut std::net::TcpStream, text: &str| {
+            let text = text.replace('&', "&amp;").replace('<', "&lt;");
+            let page = format!("HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nConnection: close\r\n\r\n<body style=\"background:#131313;color:#fefefe;font-family:system-ui;display:grid;place-items:center;height:100vh;margin:0\"><h2>{text}</h2></body>");
+            s.write_all(page.as_bytes()).ok();
+        };
+        if let Some(e) = q.get("error") {
+            done(&mut s, e);
+            bail!("{e}");
+        }
+        let (Some(token), Some(email)) = (q.get("token"), q.get("email")) else {
+            done(&mut s, "Thiếu token");
+            bail!("server không trả token");
+        };
+        done(&mut s, "Đăng nhập xong, quay lại terminal");
+        set_secret("session", token)?;
+        std::fs::remove_file(dir().join("vault.kick")).ok();
+        return Ok(email.clone());
+    }
+}
+
+fn pct(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        match b[i] {
+            b'+' => out.push(b' '),
+            b'%' if i + 2 < b.len() => match u8::from_str_radix(std::str::from_utf8(&b[i + 1..i + 3]).unwrap_or("x"), 16) {
+                Ok(v) => {
+                    out.push(v);
+                    i += 2;
+                }
+                Err(_) => out.push(b'%'),
+            },
+            c => out.push(c),
+        }
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+fn open_browser(url: &str) {
+    #[cfg(windows)]
+    let cmd = std::process::Command::new("rundll32").args(["url.dll,FileProtocolHandler", url]).spawn();
+    #[cfg(target_os = "macos")]
+    let cmd = std::process::Command::new("open").arg(url).spawn();
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let cmd = std::process::Command::new("xdg-open").arg(url).spawn();
+    cmd.ok();
+}
+
+pub fn load() -> Result<Vault> {
+    load_mode(false)
+}
+
+// sửa vault thì bắt buộc kéo được bản mới, tránh ghi đè R2 bằng bản cũ
+pub fn load_fresh() -> Result<Vault> {
+    load_mode(true)
+}
+
+fn load_mode(strict: bool) -> Result<Vault> {
+    let pass = master()?;
+    let cache = dir().join("vault.kick");
+    let text = match pull() {
+        Ok(Some(t)) => {
+            std::fs::write(&cache, &t)?;
+            Some(t)
+        }
+        Ok(None) => None,
+        Err(e) if strict => return Err(e.context("không kéo được vault từ server")),
+        Err(e) => {
+            eprintln!("[kick] offline ({e}), dùng bản lưu máy");
+            std::fs::read_to_string(&cache).ok()
+        }
+    };
+    match text {
+        Some(t) => open(&t, &pass),
+        None => Ok(Vault::default()),
+    }
+}
+
+// ponytail: pull → sửa → push, ai ghi sau thắng; cần merge thì thêm If-Match ETag
+pub fn save(v: &Vault) -> Result<()> {
+    let text = seal(v, &master()?)?;
+    std::fs::write(dir().join("vault.kick"), &text)?;
+    push(&text)
+}
+
+pub fn keygen(name: &str) -> Result<Key> {
+    let seed: [u8; 32] = rand::random();
+    let mut k = russh::keys::PrivateKey::from(russh::keys::ssh_key::private::Ed25519Keypair::from_seed(&seed));
+    k.set_comment(format!("kick-{name}"));
+    Ok(Key {
+        name: name.into(),
+        private_key: k.to_openssh(russh::keys::ssh_key::LineEnding::LF)?.to_string(),
+        public_key: k.public_key().to_openssh()?,
+    })
+}
+
+pub fn import_key(name: &str, pem: &str) -> Result<Key> {
+    let k = russh::keys::decode_secret_key(pem, None).context("key lỗi hoặc có passphrase")?;
+    Ok(Key { name: name.into(), private_key: pem.trim().to_string() + "\n", public_key: k.public_key().to_openssh()? })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn roundtrip() {
+        let mut v = Vault::default();
+        v.keys.push(keygen("t").unwrap());
+        let s = seal(&v, "pw").unwrap();
+        assert!(open(&s, "bad").is_err());
+        let back = open(&s, "pw").unwrap();
+        assert_eq!(back.keys[0].public_key, v.keys[0].public_key);
+        assert!(back.keys[0].public_key.starts_with("ssh-ed25519 "));
+        import_key("x", &back.keys[0].private_key).unwrap();
+        assert_eq!(pct("a%40kick.vn+x%C3%A1"), "a@kick.vn xá");
+        assert_eq!(pct("100%"), "100%");
+    }
+}

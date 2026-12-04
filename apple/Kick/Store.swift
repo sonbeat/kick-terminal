@@ -1,0 +1,271 @@
+import Foundation
+import AuthenticationServices
+import Citadel
+#if os(iOS)
+import UIKit
+#else
+import AppKit
+#endif
+
+let apiBase = "https://terminal.kick.vn"
+let defaultModel = "anthropic/claude-sonnet-5.5"
+let aiPrompt = "Bạn là trợ lý terminal Linux/VPS. Trả lời tiếng Việt, cực ngắn. Có lệnh thì đưa lệnh chạy được ngay trong khối ```bash```."
+
+@MainActor
+final class Store: ObservableObject {
+    @Published var vault = Vault()
+    @Published var sessions: [String: Session] = [:]
+    @Published var error: String?
+    @Published var toast: String?
+    @Published var busy = false
+    @Published var email = UserDefaults.standard.string(forKey: "email") ?? ""
+    @Published var needsSetup = Keychain.get("session") == nil || Keychain.get("master") == nil
+
+    private let anchor = AuthAnchor()
+    private var authSession: ASWebAuthenticationSession?
+
+    private var cache: URL {
+        let d = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("KICK")
+        try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
+        return d.appendingPathComponent("vault.kick")
+    }
+
+    init() {
+        if !needsSetup { Task { await load() } }
+    }
+
+    func login() {
+        let url = URL(string: "\(apiBase)/api/v1/auth/google?redirect=kickterm://auth")!
+        let s = ASWebAuthenticationSession(url: url, callbackURLScheme: "kickterm") { [weak self] cb, err in
+            Task { @MainActor in self?.finishLogin(cb, err) }
+        }
+        s.presentationContextProvider = anchor
+        authSession = s
+        s.start()
+    }
+
+    private func finishLogin(_ cb: URL?, _ err: Error?) {
+        authSession = nil
+        if let err {
+            if (err as? ASWebAuthenticationSessionError)?.code != .canceledLogin { error = err.localizedDescription }
+            return
+        }
+        let items = cb.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false)?.queryItems } ?? []
+        func value(_ k: String) -> String? { items.first { $0.name == k }?.value }
+        if let e = value("error") {
+            error = e
+            return
+        }
+        guard let token = value("token"), let mail = value("email") else {
+            error = "Không nhận được token đăng nhập"
+            return
+        }
+        Keychain.set("session", token)
+        email = mail
+        UserDefaults.standard.set(mail, forKey: "email")
+        try? FileManager.default.removeItem(at: cache)
+    }
+
+    func unlock(_ master: String) async {
+        Keychain.set("master", master)
+        if await edit({ _ in }) { needsSetup = false }
+    }
+
+    func logout() {
+        sessions.values.forEach { $0.close() }
+        sessions = [:]
+        Keychain.delete("session")
+        Keychain.delete("master")
+        UserDefaults.standard.removeObject(forKey: "email")
+        try? FileManager.default.removeItem(at: cache)
+        email = ""
+        vault = Vault()
+        needsSetup = true
+    }
+
+    func load() async {
+        do { vault = try await fetch(strict: false) } catch { self.error = error.localizedDescription }
+    }
+
+    // pull → sửa → push. ponytail: ai ghi sau thắng, cần merge thì thêm ETag
+    @discardableResult
+    func edit(_ change: (inout Vault) throws -> Void) async -> Bool {
+        busy = true
+        defer { busy = false }
+        do {
+            var v = try await fetch(strict: true)
+            try change(&v)
+            let snapshot = v
+            let pass = Keychain.get("master") ?? ""
+            let text = try await Task.detached { try Crypto.seal(snapshot, pass) }.value
+            try text.write(to: cache, atomically: true, encoding: .utf8)
+            _ = try await api("PUT", "/vault", Data(text.utf8))
+            vault = snapshot
+            return true
+        } catch {
+            self.error = error.localizedDescription
+            return false
+        }
+    }
+
+    private func fetch(strict: Bool) async throws -> Vault {
+        guard let pass = Keychain.get("master") else { throw KickError("Chưa nhập master password") }
+        var text: String?
+        do {
+            let (code, d) = try await api("GET", "/vault")
+            if code == 200 {
+                text = String(decoding: d, as: UTF8.self)
+                try? text?.write(to: cache, atomically: true, encoding: .utf8)
+            }
+        } catch {
+            if strict { throw error }
+            toast = "Offline, đang dùng bản lưu trên máy"
+            text = try? String(contentsOf: cache, encoding: .utf8)
+        }
+        guard let t = text else { return Vault() }
+        return try await Task.detached { try Crypto.open(t, pass) }.value
+    }
+
+    private func api(_ method: String, _ path: String, _ body: Data? = nil) async throws -> (Int, Data) {
+        guard let token = Keychain.get("session") else { throw KickError("Chưa đăng nhập") }
+        var r = URLRequest(url: URL(string: apiBase + "/api/v1" + path)!, timeoutInterval: 120)
+        r.httpMethod = method
+        r.httpBody = body
+        r.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        r.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        let (d, res) = try await URLSession.shared.data(for: r)
+        let code = (res as? HTTPURLResponse)?.statusCode ?? 0
+        if code == 401 {
+            Keychain.delete("session")
+            email = ""
+            needsSetup = true
+            throw KickError("Phiên đăng nhập hết hạn, đăng nhập lại")
+        }
+        guard code == 200 || code == 404 else {
+            let msg = (try? JSONSerialization.jsonObject(with: d) as? [String: Any])?["error"] as? String
+            throw KickError(msg ?? "Server lỗi \(code)")
+        }
+        return (code, d)
+    }
+
+    func ask(_ q: String) async throws -> String {
+        guard !vault.openrouterKey.isEmpty else { throw KickError("Chưa có OpenRouter key, vào Cài đặt để nhập") }
+        var r = URLRequest(url: URL(string: "https://openrouter.ai/api/v1/chat/completions")!, timeoutInterval: 120)
+        r.httpMethod = "POST"
+        r.setValue("Bearer \(vault.openrouterKey)", forHTTPHeaderField: "Authorization")
+        r.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        let body: [String: Any] = [
+            "model": vault.model.isEmpty ? defaultModel : vault.model,
+            "messages": [["role": "system", "content": aiPrompt], ["role": "user", "content": q]],
+        ]
+        r.httpBody = try JSONSerialization.data(withJSONObject: body)
+        let (d, _) = try await URLSession.shared.data(for: r)
+        let j = try? JSONSerialization.jsonObject(with: d) as? [String: Any]
+        guard let text = ((j?["choices"] as? [[String: Any]])?.first?["message"] as? [String: Any])?["content"] as? String else {
+            throw KickError("AI lỗi: " + String(decoding: d.prefix(300), as: UTF8.self))
+        }
+        return text
+    }
+
+    func saveAI(key: String, model: String) async -> Bool {
+        let ok = await edit { v in
+            if !key.isEmpty { v.openrouterKey = key }
+            v.model = model.isEmpty ? defaultModel : model
+        }
+        if ok { show("Đã lưu") }
+        return ok
+    }
+
+    func saveServer(_ s: Server, replacing old: String?) async -> Bool {
+        await edit { v in
+            v.hosts.removeAll { $0.name == s.name || $0.name == old }
+            v.hosts.append(s)
+        }
+    }
+
+    func addKey(_ name: String, pem: String?) async -> Bool {
+        let k: VaultKey
+        do { k = try pem.map { try KeyFormat.importing(name, $0) } ?? KeyFormat.make(name) } catch {
+            self.error = error.localizedDescription
+            return false
+        }
+        let ok = await edit { v in
+            v.keys.removeAll { $0.name == name }
+            v.keys.append(k)
+        }
+        if ok {
+            copyText(k.publicKey)
+            show("Đã lưu key, public key đã copy")
+        }
+        return ok
+    }
+
+    func pushKey(_ k: VaultKey, to s: Server) async {
+        busy = true
+        defer { busy = false }
+        do {
+            let c = try await connectSSH(s, vault.keys.first { $0.name == s.key })
+            let pub = k.publicKey
+            _ = try await c.executeCommand("mkdir -p ~/.ssh && chmod 700 ~/.ssh && touch ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys && (grep -qxF '\(pub)' ~/.ssh/authorized_keys || echo '\(pub)' >> ~/.ssh/authorized_keys)")
+            try? await c.close()
+            if await edit({ v in
+                if let i = v.hosts.firstIndex(where: { $0.name == s.name }) { v.hosts[i].key = k.name }
+            }) { show("\(s.name) giờ đăng nhập bằng key \(k.name)") }
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+
+    func show(_ msg: String) {
+        toast = msg
+        Task {
+            try? await Task.sleep(nanoseconds: 2_500_000_000)
+            if toast == msg { toast = nil }
+        }
+    }
+
+    func open(_ s: Server) {
+        if let x = sessions[s.name], !x.ended, !x.failed { return }
+        sessions[s.name] = Session(server: s, key: vault.keys.first { $0.name == s.key })
+    }
+
+    func close(_ name: String) {
+        sessions[name]?.close()
+        sessions[name] = nil
+    }
+
+    func wake() {
+        #if os(iOS)
+        if bgTask != .invalid {
+            UIApplication.shared.endBackgroundTask(bgTask)
+            bgTask = .invalid
+        }
+        #endif
+        sessions.values.forEach { $0.wake() }
+    }
+
+    #if os(iOS)
+    private var bgTask: UIBackgroundTaskIdentifier = .invalid
+
+    // iOS cho chạy nền thêm ~30s; sau đó mất socket thì tmux vẫn giữ code, mở app là nối lại
+    func background() {
+        guard !sessions.isEmpty, bgTask == .invalid else { return }
+        bgTask = UIApplication.shared.beginBackgroundTask { [weak self] in
+            guard let self else { return }
+            UIApplication.shared.endBackgroundTask(self.bgTask)
+            self.bgTask = .invalid
+        }
+    }
+    #endif
+}
+
+@MainActor
+final class AuthAnchor: NSObject, ASWebAuthenticationPresentationContextProviding {
+    func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {
+        #if os(iOS)
+        return UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first ?? ASPresentationAnchor()
+        #else
+        return NSApplication.shared.keyWindow ?? ASPresentationAnchor()
+        #endif
+    }
+}

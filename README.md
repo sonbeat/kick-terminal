@@ -1,0 +1,63 @@
+# KICK Terminal
+
+Thay Termius cho nội bộ KICK: SSH vào VPS bằng mật khẩu hoặc key, lưu VPS + key trong vault mã hoá, sync theo tài khoản Google, không mất phiên (tmux), hỏi AI.
+
+| Thư mục | Là gì |
+|---|---|
+| `server/` | Backend Go: đăng nhập Google, mỗi account 1 vault trên R2 |
+| `cli/` | `kick` (Rust) cho Windows, chạy trong Windows Terminal. Chạy được cả Mac/Linux |
+| `apple/` | App SwiftUI cho macOS + iOS (SwiftTerm + Citadel) |
+
+Vault mã hoá ngay trên máy (PBKDF2-SHA256 600k + AES-256-GCM) bằng **master password**. Server và R2 chỉ thấy blob mã hoá. Quên master password là mất vault.
+
+## 1. Server (Litepod)
+
+1. Google Cloud Console → Credentials → OAuth client ID loại **Web application**, Authorized redirect URI: `https://terminal.kick.vn/api/v1/auth/google/callback`.
+2. Cloudflare R2: tạo bucket `kick-terminal`, API token quyền Object Read & Write chỉ cho bucket đó.
+3. Litepod: app mới, deploy từ git repo này, Dockerfile `./server/Dockerfile`, cổng `8080`, domain `terminal.kick.vn` (A record → IP Litepod). Env theo [server/.env.example](server/.env.example).
+4. Kiểm tra: `curl https://terminal.kick.vn/healthz` → `ok`.
+
+Đổi domain thì sửa `apiBase` trong [apple/Kick/Store.swift](apple/Kick/Store.swift) và mặc định trong [cli/src/vault.rs](cli/src/vault.rs) (hoặc đặt env `KICK_API`).
+
+| Biến | Ý nghĩa |
+|---|---|
+| `WEB_URL` | Domain API, vd `https://terminal.kick.vn` |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | OAuth client Web |
+| `SESSION_SECRET` | Ký token đăng nhập (≥32 ký tự). Đổi = mọi máy đăng nhập lại |
+| `ALLOWED_EMAILS` | Ai được vào: `a@x.com,@kick.vn`. Bỏ ai ra = thu hồi quyền ngay |
+| `OWNER_ADMIN` | Admin: `kick accounts` xem/xoá vault |
+| `R2_ENDPOINT`, `R2_BUCKET`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` | Nơi cất vault |
+
+Test: `cd server && go test ./...` (thêm `TEST_S3=127.0.0.1:9000` + `docker run -d -p 127.0.0.1:9000:8080 rclone/rclone serve s3 --auth-key minioadmin,minioadmin --addr :8080 /data` để chạy cả test vault).
+
+## 2. Windows
+
+```powershell
+cd cli; cargo build --release
+copy target\release\kick.exe $env:USERPROFILE\bin\   # thư mục có trong PATH
+cargo clean       # xoá cache build (~500MB)
+kick login        # đăng nhập Google + master password
+kick add          # thêm VPS
+kick              # chọn VPS rồi vào
+```
+
+Mở lại Windows Terminal: mỗi VPS có sẵn trong menu ▼ (`KICK · tên`). `kick help` xem hết lệnh: `keygen`, `import`, `push-key`, `ai`, `ai-key`, `accounts`.
+
+AI: nhập OpenRouter key một lần (`kick ai-key` hoặc Cài đặt trong app), key nằm trong vault mã hoá, sync theo account.
+
+## 3. Mac + iPhone
+
+```bash
+brew install xcodegen
+cd apple && xcodegen && open Kick.xcodeproj
+```
+
+Chọn Team (Signing & Capabilities) cho 2 target `Kick_macOS`, `Kick_iOS`, bấm Run. iPhone cắm cáp hoặc cùng Wi-Fi.
+
+## Không bao giờ mất phiên
+
+- Mỗi lần vào VPS, app tự chạy `tmux new -A -s kick` (thiếu tmux thì tự cài). Thoát app, tắt máy, rớt mạng: code trên VPS vẫn chạy. Vào lại là thấy tiếp, máy nào cũng được.
+- Mạng chập chờn: app ping 15–20s/lần, đứt là tự nối lại (1s, 2s, 4s… tối đa 20s).
+- iPhone: iOS cắt kết nối sau ~30s ở nền. Mở app là nối lại ngay, tmux giữ nguyên màn hình.
+- Chỉ ngắt khi bấm **Ngắt** (app) hoặc Ctrl+C lúc đang nối lại (CLI). Gõ `exit` hoặc `Ctrl+b d` cũng kết thúc phiên.
+- Trong tmux: `Ctrl+b c` mở cửa sổ mới, `Ctrl+b n` qua cửa sổ kế, cuộn bằng chuột/trackpad.
