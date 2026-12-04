@@ -5,7 +5,7 @@ use anyhow::{Context, Result, anyhow, bail};
 use dialoguer::{Confirm, FuzzySelect, Input, Password, Select};
 use vault::{DEFAULT_MODEL, Host, Vault};
 
-const HELP: &str = "kick                     chọn VPS rồi vào
+const HELP: &str = "kick                     menu (double-click kick.exe cũng vậy)
 kick <tên>               vào VPS (tự vào tmux, tự nối lại)
 kick ls                  danh sách VPS + key
 kick add                 thêm VPS
@@ -23,23 +23,66 @@ kick accounts [rm <email>]  (admin) xem / xoá vault các account";
 async fn main() {
     if let Err(e) = run().await {
         eprintln!("\x1b[31mlỗi: {e:#}\x1b[0m");
+        if own_console() {
+            eprintln!("Nhấn Enter để đóng");
+            std::io::stdin().read_line(&mut String::new()).ok();
+        }
         std::process::exit(1);
     }
+}
+
+// Mở bằng double-click (cửa sổ console riêng) thì giữ cửa sổ khi lỗi
+fn own_console() -> bool {
+    #[cfg(windows)]
+    unsafe {
+        let mut ids = [0u32; 4];
+        windows_sys::Win32::System::Console::GetConsoleProcessList(ids.as_mut_ptr(), 4) == 1
+    }
+    #[cfg(not(windows))]
+    false
+}
+
+async fn menu() -> Result<()> {
+    if vault::get_secret("session").is_none() || !vault::has_master() {
+        login()?;
+    }
+    loop {
+        let v = vault::load()?;
+        let mut items: Vec<String> = v.hosts.iter().map(|h| format!("{}  ({}@{})", h.name, h.user, h.host)).collect();
+        let n = items.len();
+        items.extend(["+ Thêm VPS", "+ Tạo SSH key", "OpenRouter key", "Thoát"].map(String::from));
+        let Some(i) = FuzzySelect::new().with_prompt("KICK Terminal").items(&items).default(0).interact_opt()? else {
+            return Ok(());
+        };
+        let r = match i.checked_sub(n) {
+            None => connect(&v, &v.hosts[i].name).await,
+            Some(0) => add(),
+            Some(1) => Input::<String>::new().with_prompt("Tên key").interact_text().map_err(Into::into).and_then(|name| keygen(&name)),
+            Some(2) => ai_key(),
+            _ => return Ok(()),
+        };
+        if let Err(e) = r {
+            eprintln!("\x1b[31mlỗi: {e:#}\x1b[0m");
+        }
+    }
+}
+
+fn keygen(name: &str) -> Result<()> {
+    let k = vault::keygen(name)?;
+    let public = k.public_key.clone();
+    edit(|v| {
+        v.keys.retain(|x| x.name != k.name);
+        v.keys.push(k);
+        Ok(())
+    })?;
+    Ok(println!("public key (dán vào VPS hoặc dùng: kick push-key {name} <vps>):\n{public}"))
 }
 
 async fn run() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let a: Vec<&str> = args.iter().map(String::as_str).collect();
     match a.as_slice() {
-        [] => {
-            let v = vault::load()?;
-            if v.hosts.is_empty() {
-                bail!("chưa có VPS, chạy: kick add");
-            }
-            let names: Vec<_> = v.hosts.iter().map(|h| format!("{}  ({}@{})", h.name, h.user, h.host)).collect();
-            let i = FuzzySelect::new().with_prompt("VPS").items(&names).default(0).interact()?;
-            connect(&v, &v.hosts[i].name).await
-        }
+        [] => menu().await,
         ["help" | "-h" | "--help"] => Ok(println!("{HELP}")),
         ["login" | "setup"] => login(),
         ["accounts"] => accounts(),
@@ -57,16 +100,7 @@ async fn run() -> Result<()> {
             if n == v.hosts.len() { bail!("không có {name}") }
             Ok(())
         }),
-        ["keygen", name] => {
-            let k = vault::keygen(name)?;
-            let public = k.public_key.clone();
-            edit(|v| {
-                v.keys.retain(|x| x.name != k.name);
-                v.keys.push(k);
-                Ok(())
-            })?;
-            Ok(println!("{public}"))
-        }
+        ["keygen", name] => keygen(name),
         ["import", name, file] => {
             let k = vault::import_key(name, &std::fs::read_to_string(file)?)?;
             edit(|v| {
