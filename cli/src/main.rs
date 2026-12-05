@@ -1,4 +1,4 @@
-use kick::{ssh, vault};
+use kick::{is_en, ssh, tr, vault};
 
 use anyhow::{Result, anyhow, bail};
 use dialoguer::{Confirm, FuzzySelect, Input, Password, Select};
@@ -18,12 +18,27 @@ kick ai-key              nhập OpenRouter key + model (lưu vault)
 kick login               đăng nhập Google
 kick accounts [rm <email>]  (admin) xem / xoá vault các account";
 
+const HELP_EN: &str = "kick                     menu (same as double-clicking kick.exe)
+kick <name>              open a VPS (tmux, auto reconnect)
+kick ls                  list VPS + keys
+kick add                 add a VPS
+kick rm <name>           remove a VPS
+kick keygen <name>       generate an ed25519 SSH key (vault, cloud sync)
+kick import <name> <file> import an existing key (e.g. ~/.ssh/id_ed25519)
+kick push-key <key> <vps> install a key on a VPS, then switch it to the key
+kick pub <key>           print a public key
+kick ai <question>       ask AI (OpenRouter)
+kick ai-key              set OpenRouter key + model (vault)
+kick login               sign in with Google
+kick accounts [rm <email>]  (admin) list / delete account vaults";
+
 #[tokio::main]
 async fn main() {
+    kick::set_lang(std::fs::read_to_string(vault::dir().join("look")).ok().and_then(|s| s.split_whitespace().nth(2)?.parse().ok()).unwrap_or(0));
     if let Err(e) = run().await {
-        eprintln!("\x1b[31mlỗi: {e:#}\x1b[0m");
+        eprintln!("\x1b[31m{}: {e:#}\x1b[0m", tr("lỗi", "error"));
         if own_console() {
-            eprintln!("Nhấn Enter để đóng");
+            eprintln!("{}", tr("Nhấn Enter để đóng", "Press Enter to close"));
             std::io::stdin().read_line(&mut String::new()).ok();
         }
         std::process::exit(1);
@@ -49,19 +64,19 @@ async fn menu() -> Result<()> {
         let v = vault::load()?;
         let mut items: Vec<String> = v.hosts.iter().map(|h| format!("{}  ({}@{})", h.name, h.user, h.host)).collect();
         let n = items.len();
-        items.extend(["+ Thêm VPS", "+ Tạo SSH key", "OpenRouter key", "Thoát"].map(String::from));
+        items.extend([tr("+ Thêm VPS", "+ Add VPS"), tr("+ Tạo SSH key", "+ New SSH key"), "OpenRouter key", tr("Thoát", "Quit")].map(String::from));
         let Some(i) = FuzzySelect::new().with_prompt("KICK Terminal").items(&items).default(0).interact_opt()? else {
             return Ok(());
         };
         let r = match i.checked_sub(n) {
             None => connect(&v, &v.hosts[i].name).await,
             Some(0) => add(),
-            Some(1) => Input::<String>::new().with_prompt("Tên key").interact_text().map_err(Into::into).and_then(|name| keygen(&name)),
+            Some(1) => Input::<String>::new().with_prompt(tr("Tên key", "Key name")).interact_text().map_err(Into::into).and_then(|name| keygen(&name)),
             Some(2) => ai_key(),
             _ => return Ok(()),
         };
         if let Err(e) = r {
-            eprintln!("\x1b[31mlỗi: {e:#}\x1b[0m");
+            eprintln!("\x1b[31m{}: {e:#}\x1b[0m", tr("lỗi", "error"));
         }
     }
 }
@@ -74,7 +89,7 @@ fn keygen(name: &str) -> Result<()> {
         v.keys.push(k);
         Ok(())
     })?;
-    Ok(println!("public key (dán vào VPS hoặc dùng: kick push-key {name} <vps>):\n{public}"))
+    Ok(println!("public key ({} kick push-key {name} <vps>):\n{public}", tr("dán vào VPS hoặc dùng:", "paste it on the VPS or run:")))
 }
 
 async fn run() -> Result<()> {
@@ -82,7 +97,7 @@ async fn run() -> Result<()> {
     let a: Vec<&str> = args.iter().map(String::as_str).collect();
     match a.as_slice() {
         [] => menu().await,
-        ["help" | "-h" | "--help"] => Ok(println!("{HELP}")),
+        ["help" | "-h" | "--help"] => Ok(println!("{}", tr(HELP, HELP_EN))),
         ["login" | "setup"] => login(),
         ["accounts"] => accounts(),
         ["accounts", "rm", email] => delete_account(email),
@@ -96,7 +111,7 @@ async fn run() -> Result<()> {
         ["rm", name] => edit(|v| {
             let n = v.hosts.len();
             v.hosts.retain(|h| h.name != *name);
-            if n == v.hosts.len() { bail!("không có {name}") }
+            if n == v.hosts.len() { bail!("{} {name}", tr("không có", "no such host")) }
             Ok(())
         }),
         ["keygen", name] => keygen(name),
@@ -113,7 +128,7 @@ async fn run() -> Result<()> {
         ["ai-key"] => ai_key(),
         ["ai", q @ ..] if !q.is_empty() => ai(&q.join(" ")),
         [name] => connect(&vault::load()?, name).await,
-        _ => Ok(println!("{HELP}")),
+        _ => Ok(println!("{}", tr(HELP, HELP_EN))),
     }
 }
 
@@ -126,11 +141,11 @@ fn edit(f: impl FnOnce(&mut Vault) -> Result<()>) -> Result<()> {
 }
 
 fn find_key<'a>(v: &'a Vault, name: &str) -> Result<&'a vault::Key> {
-    v.keys.iter().find(|k| k.name == name).ok_or_else(|| anyhow!("không có key {name}"))
+    v.keys.iter().find(|k| k.name == name).ok_or_else(|| anyhow!("{} {name}", tr("không có key", "no such key")))
 }
 
 fn find<'a>(v: &'a Vault, name: &str) -> Result<(&'a Host, Option<&'a vault::Key>)> {
-    let h = v.hosts.iter().find(|h| h.name == name).ok_or_else(|| anyhow!("không có VPS {name}"))?;
+    let h = v.hosts.iter().find(|h| h.name == name).ok_or_else(|| anyhow!("{} {name}", tr("không có VPS", "no such VPS")))?;
     let k = if h.key.is_empty() { None } else { Some(find_key(v, &h.key)?) };
     Ok((h, k))
 }
@@ -143,24 +158,24 @@ async fn connect(v: &Vault, name: &str) -> Result<()> {
 
 fn login() -> Result<()> {
     let email = vault::login()?;
-    println!("đã đăng nhập: {email}");
+    println!("{}: {email}", tr("đã đăng nhập", "signed in"));
     let v = match vault::load_fresh() {
-        Err(e) if e.to_string().contains(vault::NEED_MASTER) => {
-            vault::set_secret("master", &Password::new().with_prompt(vault::NEED_MASTER).interact()?)?;
+        Err(e) if e.to_string().contains(vault::need_master()) => {
+            vault::set_secret("master", &Password::new().with_prompt(vault::need_master()).interact()?)?;
             vault::load_fresh()?
         }
         r => r?,
     };
     vault::save(&v)?;
     profiles(&v);
-    println!("xong. {} VPS, {} key", v.hosts.len(), v.keys.len());
+    println!("{}. {} VPS, {} key", tr("xong", "done"), v.hosts.len(), v.keys.len());
     Ok(())
 }
 
 fn accounts() -> Result<()> {
     let (code, text) = vault::call("GET", "/admin/accounts", None)?;
     if code != 200 {
-        bail!("lỗi {code}");
+        bail!("{} {code}", tr("lỗi", "error"));
     }
     let list: serde_json::Value = serde_json::from_str(&text)?;
     for a in list.as_array().into_iter().flatten() {
@@ -170,29 +185,30 @@ fn accounts() -> Result<()> {
 }
 
 fn delete_account(email: &str) -> Result<()> {
-    let typed: String = Input::new().with_prompt(format!("Xoá toàn bộ vault của {email}? Gõ lại email để xác nhận")).interact_text()?;
+    let prompt = if is_en() { format!("Delete the whole vault of {email}? Type the email to confirm") } else { format!("Xoá toàn bộ vault của {email}? Gõ lại email để xác nhận") };
+    let typed: String = Input::new().with_prompt(prompt).interact_text()?;
     if typed != email {
-        bail!("không khớp, huỷ");
+        bail!(tr("không khớp, huỷ", "does not match, cancelled"));
     }
     vault::call("DELETE", &format!("/admin/accounts/{email}"), None)?;
-    Ok(println!("đã xoá vault {email}"))
+    Ok(println!("{} {email}", tr("đã xoá vault", "deleted vault")))
 }
 
 fn add() -> Result<()> {
-    let name: String = Input::new().with_prompt("Tên").interact_text()?;
+    let name: String = Input::new().with_prompt(tr("Tên", "Name")).interact_text()?;
     let host: String = Input::new().with_prompt("IP / domain").interact_text()?;
     let port: u16 = Input::new().with_prompt("Port").default(22).interact_text()?;
     let user: String = Input::new().with_prompt("User").default("root".into()).interact_text()?;
     let v = vault::load()?;
-    let mut opts = vec!["Mật khẩu".to_string()];
+    let mut opts = vec![tr("Mật khẩu", "Password").to_string()];
     opts.extend(v.keys.iter().map(|k| format!("Key: {}", k.name)));
-    let i = Select::new().with_prompt("Đăng nhập bằng").items(&opts).default(0).interact()?;
+    let i = Select::new().with_prompt(tr("Đăng nhập bằng", "Sign in with")).items(&opts).default(0).interact()?;
     let (password, key) = if i == 0 {
-        (Password::new().with_prompt("Mật khẩu").interact()?, String::new())
+        (Password::new().with_prompt(tr("Mật khẩu", "Password")).interact()?, String::new())
     } else {
         (String::new(), v.keys[i - 1].name.clone())
     };
-    let tmux = Confirm::new().with_prompt("Giữ phiên bằng tmux (thoát app code vẫn chạy)").default(true).interact()?;
+    let tmux = Confirm::new().with_prompt(tr("Giữ phiên bằng tmux (thoát app code vẫn chạy)", "Keep the session in tmux (code keeps running after you quit)")).default(true).interact()?;
     let h = Host { name, host, port, user, password, key, tmux };
     edit(|v| {
         v.hosts.retain(|x| x.name != h.name);
@@ -214,7 +230,7 @@ async fn push_key(key: &str, host: &str) -> Result<()> {
         v.hosts.iter_mut().filter(|h| h.name == host).for_each(|h| h.key = key.clone());
         Ok(())
     })?;
-    Ok(println!("đã cài key {key} lên {host}, từ giờ {host} dùng key"))
+    Ok(if is_en() { println!("installed key {key} on {host}, {host} now uses the key") } else { println!("đã cài key {key} lên {host}, từ giờ {host} dùng key") })
 }
 
 fn ai(q: &str) -> Result<()> {
@@ -222,7 +238,7 @@ fn ai(q: &str) -> Result<()> {
 }
 
 fn ai_key() -> Result<()> {
-    let key = Password::new().with_prompt("OpenRouter key (Enter = giữ nguyên)").allow_empty_password(true).interact()?;
+    let key = Password::new().with_prompt(tr("OpenRouter key (Enter = giữ nguyên)", "OpenRouter key (Enter = keep)")).allow_empty_password(true).interact()?;
     let model: String = Input::new().with_prompt("Model").default(vault::load()?.model).allow_empty(true).interact_text()?;
     edit(|v| {
         if !key.is_empty() {

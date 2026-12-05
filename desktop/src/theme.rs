@@ -81,19 +81,7 @@ fn mono() -> Pal {
 
 pub static PALS: LazyLock<Vec<Pal>> = LazyLock::new(|| vec![dark("KICK", "KICK", 0x7c6dff), mono(), dark("Xanh dương", "Blue", 0x4c8dff), dark("Xanh lá", "Green", 0x3ecf8e), dark("Cam", "Orange", 0xff8a3d), dark("Hồng", "Pink", 0xff5c9a)]);
 static THEME: AtomicUsize = AtomicUsize::new(0);
-static LANG: AtomicUsize = AtomicUsize::new(0);
-
-pub fn tr(vi: &'static str, en: &'static str) -> &'static str {
-    if LANG.load(Relaxed) == 1 { en } else { vi }
-}
-
-pub fn lang() -> usize {
-    LANG.load(Relaxed)
-}
-
-pub fn set_lang(i: usize) {
-    LANG.store(i, Relaxed);
-}
+pub use kick::{lang, set_lang, tr};
 
 pub fn pal() -> &'static Pal {
     &PALS[THEME.load(Relaxed).min(PALS.len() - 1)]

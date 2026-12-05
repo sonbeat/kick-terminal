@@ -41,7 +41,7 @@ pub async fn connect(h: &Host, key: Option<&Key>) -> Result<client::Handle<Trust
         None => s.authenticate_password(&h.user, &h.password).await?.success(),
     };
     if !ok {
-        bail!("sai user/pass hoặc key");
+        bail!(crate::tr("sai user/pass hoặc key", "wrong user/password or key"));
     }
     Ok(s)
 }
@@ -53,11 +53,11 @@ pub async fn exec(h: &Host, key: Option<&Key>, cmd: &str) -> Result<()> {
     while let Some(m) = ch.wait().await {
         match m {
             ChannelMsg::ExitStatus { exit_status: 0 } => return Ok(()),
-            ChannelMsg::ExitStatus { exit_status } => bail!("lệnh lỗi, exit {exit_status}"),
+            ChannelMsg::ExitStatus { exit_status } => bail!("{} {exit_status}", crate::tr("lệnh lỗi, exit", "command failed, exit")),
             _ => {}
         }
     }
-    bail!("mất kết nối")
+    bail!(crate::tr("mất kết nối", "connection lost"))
 }
 
 pub async fn run(h: &Host, key: Option<&Key>) -> Result<()> {
@@ -71,7 +71,8 @@ pub async fn run(h: &Host, key: Option<&Key>) -> Result<()> {
             Ok(()) => return Ok(()),
             Err(e) if !connected => return Err(e),
             Err(e) => {
-                term::write(format!("\r\n\x1b[33m[kick] mất kết nối: {e}. Nối lại sau {wait}s (Ctrl+C để thoát)\x1b[0m\r\n").as_bytes());
+                let msg = if crate::is_en() { format!("connection lost: {e}. Retrying in {wait}s (Ctrl+C to quit)") } else { format!("mất kết nối: {e}. Nối lại sau {wait}s (Ctrl+C để thoát)") };
+                term::write(format!("\r\n\x1b[33m[kick] {msg}\x1b[0m\r\n").as_bytes());
                 tokio::select! {
                     _ = tokio::time::sleep(Duration::from_secs(wait)) => {}
                     Some(b) = input.recv() => if b.contains(&3) { return Ok(()) },
@@ -108,7 +109,7 @@ async fn session(h: &Host, key: Option<&Key>, input: &mut mpsc::Receiver<Vec<u8>
                 Some(ChannelMsg::Data { data }) | Some(ChannelMsg::ExtendedData { data, .. }) => term::write(&data),
                 Some(ChannelMsg::ExitStatus { .. } | ChannelMsg::ExitSignal { .. } | ChannelMsg::Close) => return Ok(()),
                 Some(_) => {}
-                None => bail!("đứt kết nối"),
+                None => bail!(crate::tr("đứt kết nối", "connection dropped")),
             },
         }
     }

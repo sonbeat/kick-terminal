@@ -178,7 +178,7 @@ impl App {
                 self.vault.hosts.push(Host { name: "test".into(), host: h.into(), port, user: user.into(), password: password.into(), tmux: true, ..Default::default() });
                 self.connect("test");
                 if let Ok(c) = std::env::var("KICK_TEST_AI") {
-                    self.tabs[0].ai = Some(Agent { note: "Kiểm tra hệ điều hành trước.".into(), cmd: Some(c), ..Default::default() });
+                    self.tabs[0].ai = Some(Agent { note: tr("Kiểm tra hệ điều hành trước.", "Check the OS first.").into(), cmd: Some(c), ..Default::default() });
                 }
             }
             _ => {}
@@ -237,7 +237,7 @@ impl App {
                     }
                 }
                 Ok(Done::Msg(m)) => self.toast(m, false),
-                Err(e) if e.contains(vault::NEED_MASTER) => self.stage = Stage::Unlock,
+                Err(e) if e.contains(vault::need_master()) => self.stage = Stage::Unlock,
                 Err(e) if self.stage == Stage::Unlock => self.err = e,
                 Err(e) if self.stage == Stage::Waiting => {
                     self.stage = Stage::Login;

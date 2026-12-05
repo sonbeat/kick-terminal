@@ -570,7 +570,7 @@ async fn once(h: &Host, k: Option<&SshKey>, rx: &mut UnboundedReceiver<Cmd>, emu
                 }
                 Some(ChannelMsg::ExitStatus { .. } | ChannelMsg::ExitSignal { .. } | ChannelMsg::Close) => return Ok(false),
                 Some(_) => {}
-                None => anyhow::bail!("đứt kết nối"),
+                None => anyhow::bail!(kick::tr("đứt kết nối", "connection dropped")),
             },
         }
     }

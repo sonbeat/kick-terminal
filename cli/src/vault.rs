@@ -3,11 +3,14 @@ use aes_gcm::{Aes256Gcm, Nonce};
 use anyhow::{Context, Result, anyhow, bail};
 use base64::{Engine, engine::general_purpose::STANDARD as B64};
 use serde::{Deserialize, Serialize};
+use crate::tr;
 use std::path::PathBuf;
 
 // Khoá vault là 256-bit ngẫu nhiên từ server nên không cần PBKDF2 nặng; vault cũ vẫn đọc theo iter trong envelope
 pub const ITER: u32 = 1_000;
-pub const NEED_MASTER: &str = "vault cũ khoá bằng master password, nhập một lần để chuyển sang khoá tài khoản";
+pub fn need_master() -> &'static str {
+    tr("vault cũ khoá bằng master password, nhập một lần để chuyển sang khoá tài khoản", "old vault is locked with a master password, enter it once to switch to the account key")
+}
 pub const DEFAULT_MODEL: &str = "anthropic/claude-sonnet-5.5";
 
 #[derive(Serialize, Deserialize, Default, Clone)]
@@ -66,21 +69,21 @@ pub fn seal(v: &Vault, pass: &str) -> Result<String> {
     let cipher = Aes256Gcm::new_from_slice(&derive(pass, &salt, ITER))?;
     let ct = cipher
         .encrypt(&Nonce::try_from(&nonce[..])?, serde_json::to_vec(v)?.as_slice())
-        .map_err(|_| anyhow!("mã hoá lỗi"))?;
+        .map_err(|_| anyhow!(tr("mã hoá lỗi", "encryption failed")))?;
     let data = [&nonce[..], &ct].concat();
     Ok(serde_json::to_string(&Envelope { v: 1, salt: B64.encode(salt), iter: ITER, data: B64.encode(data) })?)
 }
 
 pub fn open(text: &str, pass: &str) -> Result<Vault> {
-    let e: Envelope = serde_json::from_str(text).context("vault hỏng")?;
+    let e: Envelope = serde_json::from_str(text).context(tr("vault hỏng", "vault is corrupted"))?;
     let data = B64.decode(e.data)?;
     if data.len() < 28 {
-        bail!("vault hỏng");
+        bail!(tr("vault hỏng", "vault is corrupted"));
     }
     let cipher = Aes256Gcm::new_from_slice(&derive(pass, &B64.decode(e.salt)?, e.iter))?;
     let pt = cipher
         .decrypt(&Nonce::try_from(&data[..12])?, &data[12..])
-        .map_err(|_| anyhow!("sai khoá vault"))?;
+        .map_err(|_| anyhow!(tr("sai khoá vault", "wrong vault key")))?;
     Ok(serde_json::from_slice(&pt)?)
 }
 
@@ -121,13 +124,13 @@ pub fn logout() {
 }
 
 pub fn ask(v: &Vault, q: &str) -> Result<String> {
-    chat(v, &[("system".into(), "Bạn là trợ lý terminal Linux/VPS. Trả lời tiếng Việt, cực ngắn. Có lệnh thì đưa lệnh chạy được ngay trong khối ```bash```.".into()), ("user".into(), q.into())])
+    chat(v, &[("system".into(), "You are a Linux/VPS terminal assistant. Reply in the language of the question, very short. Put runnable commands in a ```bash``` block.".into()), ("user".into(), q.into())])
 }
 
 /// Hội thoại OpenRouter: [(role, content)]
 pub fn chat(v: &Vault, msgs: &[(String, String)]) -> Result<String> {
     if v.openrouter_key.is_empty() {
-        bail!("chưa có OpenRouter key");
+        bail!(tr("chưa có OpenRouter key", "no OpenRouter key"));
     }
     let messages: Vec<_> = msgs.iter().map(|(r, c)| serde_json::json!({"role": r, "content": c})).collect();
     let body = serde_json::json!({"model": if v.model.is_empty() { DEFAULT_MODEL } else { &v.model }, "messages": messages});
@@ -136,7 +139,7 @@ pub fn chat(v: &Vault, msgs: &[(String, String)]) -> Result<String> {
         .send_json(body)?
         .body_mut()
         .read_json()?;
-    r["choices"][0]["message"]["content"].as_str().map(String::from).ok_or_else(|| anyhow!("AI lỗi: {r}"))
+    r["choices"][0]["message"]["content"].as_str().map(String::from).ok_or_else(|| anyhow!("{}: {r}", tr("AI lỗi", "AI error")))
 }
 
 pub fn api() -> String {
@@ -150,7 +153,7 @@ fn key() -> Result<String> {
     }
     let (code, text) = call("GET", "/vault/key", None)?;
     let v: serde_json::Value = serde_json::from_str(&text).unwrap_or_default();
-    let k = v["key"].as_str().filter(|_| code == 200).ok_or_else(|| anyhow!("server không cấp khoá vault ({code})"))?;
+    let k = v["key"].as_str().filter(|_| code == 200).ok_or_else(|| anyhow!("{} ({code})", tr("server không cấp khoá vault", "server did not issue a vault key")))?;
     set_secret("vkey", k)?;
     Ok(k.into())
 }
@@ -160,10 +163,10 @@ fn open_any(text: &str, key: &str) -> Result<Vault> {
     if let Ok(v) = open(text, key) {
         return Ok(v);
     }
-    let m = get_secret("master").ok_or_else(|| anyhow!(NEED_MASTER))?;
+    let m = get_secret("master").ok_or_else(|| anyhow!(need_master()))?;
     let v = open(text, &m).map_err(|_| {
         del_secret("master");
-        anyhow!("sai master password")
+        anyhow!(tr("sai master password", "wrong master password"))
     })?;
     if save(&v).is_ok() {
         del_secret("master");
@@ -178,7 +181,7 @@ fn msg(body: &str) -> String {
 
 // Gọi backend /api/v1 kèm token đăng nhập Google
 pub fn call(method: &str, path: &str, body: Option<&str>) -> Result<(u16, String)> {
-    let token = get_secret("session").ok_or_else(|| anyhow!("chưa đăng nhập, chạy: kick login"))?;
+    let token = get_secret("session").ok_or_else(|| anyhow!(tr("chưa đăng nhập, chạy: kick login", "not signed in, run: kick login")))?;
     let url = format!("{}/api/v1{path}", api());
     let auth = format!("Bearer {token}");
     let agent: ureq::Agent = ureq::Agent::config_builder()
@@ -197,9 +200,9 @@ pub fn call(method: &str, path: &str, body: Option<&str>) -> Result<(u16, String
     let code = res.status().as_u16();
     let text = res.body_mut().read_to_string()?;
     match code {
-        401 => bail!("phiên đăng nhập hết hạn hoặc bị thu hồi, chạy: kick login"),
+        401 => bail!(tr("phiên đăng nhập hết hạn hoặc bị thu hồi, chạy: kick login", "session expired or revoked, run: kick login")),
         200 | 404 => Ok((code, text)),
-        c => bail!("server lỗi {c}: {}", msg(&text)),
+        c => bail!("{} {c}: {}", tr("server lỗi", "server error"), msg(&text)),
     }
 }
 
@@ -217,7 +220,7 @@ pub fn login() -> Result<String> {
     use std::io::{Read, Write};
     let l = std::net::TcpListener::bind("127.0.0.1:0")?;
     let url = format!("{}/api/v1/auth/google?redirect=http://127.0.0.1:{}/cb", api(), l.local_addr()?.port());
-    println!("Đăng nhập Google trong trình duyệt (không tự mở thì bấm link):\n{url}");
+    println!("{}\n{url}", tr("Đăng nhập Google trong trình duyệt (không tự mở thì bấm link):", "Sign in with Google in the browser (open the link if it does not open):"));
     open_browser(&url);
     loop {
         let (mut s, _) = l.accept()?;
@@ -246,10 +249,10 @@ pub fn login() -> Result<String> {
             bail!("{e}");
         }
         let (Some(token), Some(email)) = (q.get("token"), q.get("email")) else {
-            done(&mut s, "Thiếu token");
-            bail!("server không trả token");
+            done(&mut s, tr("Thiếu token", "Missing token"));
+            bail!(tr("server không trả token", "server returned no token"));
         };
-        done(&mut s, "Đăng nhập xong, quay lại terminal");
+        done(&mut s, tr("Đăng nhập xong, quay lại terminal", "Signed in, go back to the terminal"));
         set_secret("session", token)?;
         del_secret("vkey");
         std::fs::write(dir().join("email"), email)?;
@@ -307,9 +310,9 @@ fn load_mode(strict: bool) -> Result<Vault> {
             Some(t)
         }
         Ok(None) => None,
-        Err(e) if strict => return Err(e.context("không kéo được vault từ server")),
+        Err(e) if strict => return Err(e.context(tr("không kéo được vault từ server", "could not fetch the vault from the server"))),
         Err(e) => {
-            eprintln!("[kick] offline ({e}), dùng bản lưu máy");
+            eprintln!("[kick] offline ({e}), {}", tr("dùng bản lưu máy", "using the local copy"));
             std::fs::read_to_string(&cache).ok()
         }
     };
@@ -338,7 +341,7 @@ pub fn keygen(name: &str) -> Result<Key> {
 }
 
 pub fn import_key(name: &str, pem: &str) -> Result<Key> {
-    let k = russh::keys::decode_secret_key(pem, None).context("key lỗi hoặc có passphrase")?;
+    let k = russh::keys::decode_secret_key(pem, None).context(tr("key lỗi hoặc có passphrase", "invalid key or it has a passphrase"))?;
     Ok(Key { name: name.into(), private_key: pem.trim().to_string() + "\n", public_key: k.public_key().to_openssh()? })
 }
 
