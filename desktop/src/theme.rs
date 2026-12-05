@@ -68,23 +68,11 @@ fn dark(name: &'static str, accent: u32) -> Pal {
 fn mono() -> Pal {
     Pal {
         mono: true,
-        app_bg: Color32::BLACK,
-        workspace: hex(0x080808),
-        surface: hex(0x101010),
-        dialog: hex(0x0c0c0c),
-        hover: hex(0x1a1a1a),
-        field: hex(0x141414),
-        field_border: hex(0x3a3a3a),
-        border: hex(0x222222),
-        outline: hex(0x333333),
         accent_hover: hex(0xd9d9d9),
         accent_soft: Color32::WHITE,
-        accent_bg: hex(0x262626),
+        accent_bg: hex(0x2a2a2a),
         ok: Color32::WHITE,
         warn: hex(0x8a8a8a),
-        text: Color32::WHITE,
-        text_soft: hex(0xb0b0b0),
-        muted: hex(0x7a7a7a),
         ..dark("Đen trắng", 0xffffff)
     }
 }

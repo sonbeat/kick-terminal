@@ -1,6 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+mod caption;
 mod icon;
-mod snap;
 mod term;
 mod theme;
 mod ui;
@@ -98,7 +98,7 @@ impl App {
     fn new(cc: &eframe::CreationContext) -> Self {
         let (look, icon) = theme::prefs();
         theme::install(&cc.egui_ctx, look);
-        snap::install(cc);
+        caption::install(cc);
         let (tx, rx) = channel();
         let logged = vault::get_secret("session").is_some();
         let mut app = App {
@@ -312,19 +312,14 @@ impl App {
         }
     }
 
-    // Thanh tiêu đề tự vẽ: tab + nút cửa sổ
+    // Hàng tab dưới thanh tiêu đề gốc
     fn title_bar(&mut self, ui: &mut Ui, r: Rect) {
         let ctx = ui.ctx().clone();
         let p = ui.painter().clone();
         let home = self.stage == Stage::Main && self.active.is_none();
-        p.rect_filled(r, 0, if home { pal().workspace } else { pal().app_bg });
-        let bar = ui.interact(r, Id::unique("titlebar"), Sense::click_and_drag());
-        let maxed = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
-        if bar.double_clicked() {
-            ctx.send_viewport_cmd(ViewportCommand::Maximized(!maxed));
-        } else if bar.drag_started_by(PointerButton::Primary) {
-            ctx.send_viewport_cmd(ViewportCommand::StartDrag);
-        }
+        let bg = if home { pal().workspace } else { pal().app_bg };
+        p.rect_filled(r, 0, bg);
+        caption::color(bg);
         // Cột trái thuộc sidebar: logo, ở màn terminal thì là nút về Hosts
         let col = Rect::from_min_size(r.min, vec2(NAV_W, r.height()));
         let main = self.stage == Stage::Main;
@@ -402,25 +397,6 @@ impl App {
         }
         if let Some(i) = close {
             self.close_tab(i);
-        }
-
-        let mut bx = r.right() - 46.0;
-        for (k, icon) in [ic::X, if maxed { ic::CORNERS_IN } else { ic::SQUARE }, ic::MINUS].into_iter().enumerate() {
-            let br = Rect::from_min_size(pos2(bx, r.top()), vec2(46.0, r.height()));
-            let resp = ui.interact(br, Id::unique(("win", k)), Sense::click());
-            let hov = resp.hovered() || k == 1 && snap::hovered();
-            if hov {
-                p.rect_filled(br, 0, if k == 0 { pal().danger } else { pal().hover });
-            }
-            p.text(br.center(), Align2::CENTER_CENTER, icon, regular(14.0), if hov { pal().text } else { pal().text_soft });
-            if resp.clicked() {
-                ctx.send_viewport_cmd(match k {
-                    0 => ViewportCommand::Close,
-                    1 => ViewportCommand::Maximized(!maxed),
-                    _ => ViewportCommand::Minimized(true),
-                });
-            }
-            bx -= 46.0;
         }
     }
 
@@ -751,45 +727,51 @@ impl App {
 
     fn settings(&mut self, ui: &mut Ui) {
         ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
-            ui.set_max_width(580.0);
-            ui.label(RichText::new("Tài khoản").font(semibold(16.0)));
-            ui.add_space(8.0);
+            let w = ui.available_width().min(580.0);
             ui.horizontal(|ui| {
-                ui.label(RichText::new(self.email.clone().unwrap_or_default()).color(pal().text_soft));
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if button(ui, &format!("{}  Đăng xuất", ic::SIGN_OUT), Kind::Ghost).clicked() {
-                        let mut c = Confirm::new("Đăng xuất?", "Máy này quên vault. Vault trên cloud vẫn còn.", "Đăng xuất", Act::Logout);
-                        c.danger = false;
-                        self.confirm = Some(c);
+                ui.add_space((ui.available_width() - w) / 2.0);
+                ui.vertical(|ui| {
+                    ui.set_width(w);
+                    ui.label(RichText::new("Tài khoản").font(semibold(16.0)));
+                    ui.add_space(8.0);
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new(self.email.clone().unwrap_or_default()).color(pal().text_soft));
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            if button(ui, &format!("{}  Đăng xuất", ic::SIGN_OUT), Kind::Ghost).clicked() {
+                                let mut c = Confirm::new("Đăng xuất?", "Máy này quên vault. Vault trên cloud vẫn còn.", "Đăng xuất", Act::Logout);
+                                c.danger = false;
+                                self.confirm = Some(c);
+                            }
+                        });
+                    });
+                    ui.add_space(28.0);
+                    ui.label(RichText::new("Giao diện").font(semibold(16.0)));
+                    ui.add_space(12.0);
+                    self.themes(ui);
+                    ui.add_space(20.0);
+                    ui.label(RichText::new("Icon app").font(semibold(16.0)));
+                    ui.add_space(12.0);
+                    self.icons(ui);
+                    ui.add_space(28.0);
+                    ui.label(RichText::new("OpenRouter").font(semibold(16.0)));
+                    label(ui, "API key");
+                    field(ui, &mut self.ai_key, if self.vault.openrouter_key.is_empty() { "sk-or-…" } else { "Đã lưu · nhập để đổi" }, true);
+                    label(ui, "Model");
+                    field(ui, &mut self.model, vault::DEFAULT_MODEL, false);
+                    ui.add_space(16.0);
+                    if button(ui, "Lưu", Kind::Primary).clicked() {
+                        let (key, model) = (std::mem::take(&mut self.ai_key), self.model.trim().to_string());
+                        self.edit("Đã lưu", move |v| {
+                            if !key.trim().is_empty() {
+                                v.openrouter_key = key.trim().into();
+                            }
+                            v.model = model;
+                            Ok(())
+                        });
                     }
+                    ui.add_space(24.0);
                 });
             });
-            ui.add_space(28.0);
-            ui.label(RichText::new("Giao diện").font(semibold(16.0)));
-            ui.add_space(12.0);
-            self.themes(ui);
-            ui.add_space(20.0);
-            ui.label(RichText::new("Icon app").font(semibold(16.0)));
-            ui.add_space(12.0);
-            self.icons(ui);
-            ui.add_space(28.0);
-            ui.label(RichText::new("OpenRouter").font(semibold(16.0)));
-            label(ui, "API key");
-            field(ui, &mut self.ai_key, if self.vault.openrouter_key.is_empty() { "sk-or-…" } else { "Đã lưu · nhập để đổi" }, true);
-            label(ui, "Model");
-            field(ui, &mut self.model, vault::DEFAULT_MODEL, false);
-            ui.add_space(16.0);
-            if button(ui, "Lưu", Kind::Primary).clicked() {
-                let (key, model) = (std::mem::take(&mut self.ai_key), self.model.trim().to_string());
-                self.edit("Đã lưu", move |v| {
-                    if !key.trim().is_empty() {
-                        v.openrouter_key = key.trim().into();
-                    }
-                    v.model = model;
-                    Ok(())
-                });
-            }
-            ui.add_space(24.0);
         });
     }
 
@@ -1114,32 +1096,6 @@ fn kind(public: &str) -> String {
     public.split_whitespace().next().unwrap_or("").trim_start_matches("ssh-").to_uppercase()
 }
 
-fn resize_edges(ctx: &Context) {
-    if ctx.input(|i| i.viewport().maximized.unwrap_or(false)) {
-        return;
-    }
-    let r = ctx.content_rect();
-    let Some(pos) = ctx.input(|i| i.pointer.hover_pos()) else { return };
-    let m = 5.0;
-    let (l, rt, t, b) = (pos.x < r.left() + m, pos.x > r.right() - m, pos.y < r.top() + m, pos.y > r.bottom() - m);
-    use ResizeDirection::*;
-    let (dir, icon) = match (l, rt, t, b) {
-        (true, _, true, _) => (NorthWest, CursorIcon::ResizeNwSe),
-        (_, true, true, _) => (NorthEast, CursorIcon::ResizeNeSw),
-        (true, _, _, true) => (SouthWest, CursorIcon::ResizeNeSw),
-        (_, true, _, true) => (SouthEast, CursorIcon::ResizeNwSe),
-        (true, ..) => (West, CursorIcon::ResizeHorizontal),
-        (_, true, ..) => (East, CursorIcon::ResizeHorizontal),
-        (_, _, true, _) => (North, CursorIcon::ResizeVertical),
-        (_, _, _, true) => (South, CursorIcon::ResizeVertical),
-        _ => return,
-    };
-    ctx.set_cursor_icon(icon);
-    if ctx.input(|i| i.pointer.primary_pressed()) {
-        ctx.send_viewport_cmd(ViewportCommand::BeginResize(dir));
-    }
-}
-
 impl eframe::App for App {
     fn ui(&mut self, root: &mut Ui, _: &mut eframe::Frame) {
         self.poll();
@@ -1222,7 +1178,6 @@ impl eframe::App for App {
                 p.galley(pos2(tr.left() + 40.0, tr.top() + 12.0), g, pal().text);
             }
         }
-        resize_edges(&ctx);
     }
 }
 
@@ -1231,7 +1186,6 @@ fn main() -> eframe::Result {
         .with_title("KICK Terminal")
         .with_inner_size([1280.0, 800.0])
         .with_min_inner_size([820.0, 520.0])
-        .with_decorations(false)
         .with_drag_and_drop(true)
         .with_icon(match theme::prefs().1 {
             0 => eframe::icon_data::from_png_bytes(include_bytes!("../../assets/kick-round-1024.png")).unwrap_or_default(),
