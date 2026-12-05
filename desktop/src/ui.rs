@@ -48,6 +48,19 @@ pub fn google_button(ui: &mut Ui, w: f32) -> Response {
     resp
 }
 
+pub fn chip(ui: &mut Ui, label: &str) -> Response {
+    let font = regular(13.5);
+    let g = ui.painter().layout_no_wrap(label.into(), font, pal().text);
+    let (r, resp) = ui.allocate_exact_size(vec2(g.size().x + 26.0, 34.0), Sense::click());
+    let t = anim(ui.ctx(), resp.id, resp.hovered());
+    ui.painter().rect(r, 17, pal().hover.gamma_multiply(t), Stroke::new(1.0, pal().outline), StrokeKind::Inside);
+    ui.painter().galley(r.center() - g.size() / 2.0, g, pal().text);
+    if resp.hovered() {
+        ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+    }
+    resp
+}
+
 pub fn icon_button(ui: &mut Ui, icon: &str, size: f32) -> Response {
     let (r, resp) = ui.allocate_exact_size(vec2(size, size), Sense::click());
     if resp.hovered() {

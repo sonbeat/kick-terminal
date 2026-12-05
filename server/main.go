@@ -106,9 +106,27 @@ func fail(w http.ResponseWriter, code int, msg string) {
 	send(w, code, map[string]string{"error": msg})
 }
 
-func oops(w http.ResponseWriter, err error) {
+func oops(w http.ResponseWriter, r *http.Request, err error) {
 	log.Println("lỗi:", err)
-	fail(w, 500, "Lỗi hệ thống")
+	fail(w, 500, tr(r, "Lỗi hệ thống", "System error"))
+}
+
+// App gửi Accept-Language: en thì báo lỗi tiếng Anh
+func tr(r *http.Request, vi, en string) string {
+	return pick(strings.HasPrefix(r.Header.Get("Accept-Language"), "en"), vi, en)
+}
+
+func pick(en bool, vi, enMsg string) string {
+	if en {
+		return enMsg
+	}
+	return vi
+}
+
+// Redirect về app có ?lang=en
+func redirEn(redirect string) bool {
+	u, err := url.Parse(redirect)
+	return err == nil && u.Query().Get("lang") == "en"
 }
 
 // Token dạng base64(kind+payload|exp).hmac. kind "u:" = phiên đăng nhập, "s:" = state OAuth
@@ -177,12 +195,12 @@ func (s *srv) callbackURL() string { return s.webURL + "/api/v1/auth/google/call
 
 func (s *srv) authStart(w http.ResponseWriter, r *http.Request) {
 	if s.clientID == "" || s.clientSecret == "" {
-		fail(w, 503, "Server chưa cấu hình Google")
+		fail(w, 503, tr(r, "Server chưa cấu hình Google", "Google sign-in is not configured on the server"))
 		return
 	}
 	redirect := r.URL.Query().Get("redirect")
 	if !okRedirect(redirect) {
-		fail(w, 400, "redirect không hợp lệ")
+		fail(w, 400, tr(r, "redirect không hợp lệ", "invalid redirect"))
 		return
 	}
 	q := url.Values{
@@ -199,23 +217,24 @@ func (s *srv) authStart(w http.ResponseWriter, r *http.Request) {
 func (s *srv) authCallback(w http.ResponseWriter, r *http.Request) {
 	redirect, ok := s.verify(r.URL.Query().Get("state"), "s:")
 	if !ok || !okRedirect(redirect) {
-		fail(w, 400, "Phiên đăng nhập hết hạn, thử lại")
+		fail(w, 400, tr(r, "Phiên đăng nhập hết hạn, thử lại", "Sign-in session expired, try again"))
 		return
 	}
+	en := redirEn(redirect)
 	code := r.URL.Query().Get("code")
 	if code == "" {
-		http.Redirect(w, r, withQuery(redirect, url.Values{"error": {"Đã huỷ đăng nhập"}}), http.StatusFound)
+		http.Redirect(w, r, withQuery(redirect, url.Values{"error": {pick(en, "Đã huỷ đăng nhập", "Sign-in cancelled")}}), http.StatusFound)
 		return
 	}
 	email, err := s.googleEmail(r.Context(), code)
 	if err != nil {
 		log.Println("google:", err)
-		http.Redirect(w, r, withQuery(redirect, url.Values{"error": {"Google từ chối đăng nhập"}}), http.StatusFound)
+		http.Redirect(w, r, withQuery(redirect, url.Values{"error": {pick(en, "Google từ chối đăng nhập", "Google rejected the sign-in")}}), http.StatusFound)
 		return
 	}
 	if !s.isAllowed(email) {
 		log.Println("chặn đăng nhập:", email)
-		http.Redirect(w, r, withQuery(redirect, url.Values{"error": {email + " chưa được cấp quyền"}}), http.StatusFound)
+		http.Redirect(w, r, withQuery(redirect, url.Values{"error": {email + pick(en, " chưa được cấp quyền", " is not allowed")}}), http.StatusFound)
 		return
 	}
 	http.Redirect(w, r, withQuery(redirect, url.Values{"token": {s.sign("u:"+email, tokenTTL)}, "email": {email}}), http.StatusFound)
@@ -272,7 +291,7 @@ func (s *srv) user(h userHandler) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		email, ok := s.verify(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "), "u:")
 		if !ok || !s.isAllowed(email) {
-			fail(w, 401, "Chưa đăng nhập hoặc hết quyền")
+			fail(w, 401, tr(r, "Chưa đăng nhập hoặc hết quyền", "Not signed in or access revoked"))
 			return
 		}
 		h(w, r, email)
@@ -282,7 +301,7 @@ func (s *srv) user(h userHandler) http.HandlerFunc {
 func (s *srv) admin(h userHandler) userHandler {
 	return func(w http.ResponseWriter, r *http.Request, email string) {
 		if !s.isAdmin(email) {
-			fail(w, 403, "Chỉ admin")
+			fail(w, 403, tr(r, "Chỉ admin", "Admins only"))
 			return
 		}
 		h(w, r, email)
@@ -315,17 +334,17 @@ func (s *srv) getVault(w http.ResponseWriter, r *http.Request, email string) {
 		}
 	}
 	if minio.ToErrorResponse(err).Code == "NoSuchKey" {
-		fail(w, 404, "Chưa có vault")
+		fail(w, 404, tr(r, "Chưa có vault", "No vault yet"))
 		return
 	}
-	oops(w, err)
+	oops(w, r, err)
 }
 
 // Vault đã mã hoá ở máy (master password), server chỉ cất blob
 func (s *srv) putVault(w http.ResponseWriter, r *http.Request, email string) {
 	data, err := io.ReadAll(io.LimitReader(r.Body, maxVault+1))
 	if err != nil {
-		oops(w, err)
+		oops(w, r, err)
 		return
 	}
 	var env struct {
@@ -333,11 +352,11 @@ func (s *srv) putVault(w http.ResponseWriter, r *http.Request, email string) {
 		Data string `json:"data"`
 	}
 	if len(data) > maxVault || json.Unmarshal(data, &env) != nil || env.V != 1 || env.Data == "" {
-		fail(w, 400, "Vault không hợp lệ")
+		fail(w, 400, tr(r, "Vault không hợp lệ", "Invalid vault"))
 		return
 	}
 	if _, err := s.store.PutObject(r.Context(), s.bucket, vaultKey(email), bytes.NewReader(data), int64(len(data)), minio.PutObjectOptions{ContentType: "application/json"}); err != nil {
-		oops(w, err)
+		oops(w, r, err)
 		return
 	}
 	send(w, 200, map[string]bool{"ok": true})
@@ -352,7 +371,7 @@ func (s *srv) accounts(w http.ResponseWriter, r *http.Request, _ string) {
 	out := []acc{}
 	for o := range s.store.ListObjects(r.Context(), s.bucket, minio.ListObjectsOptions{Prefix: "vaults/"}) {
 		if o.Err != nil {
-			oops(w, o.Err)
+			oops(w, r, o.Err)
 			return
 		}
 		out = append(out, acc{strings.TrimSuffix(strings.TrimPrefix(o.Key, "vaults/"), ".kick"), o.Size, o.LastModified})
@@ -363,7 +382,7 @@ func (s *srv) accounts(w http.ResponseWriter, r *http.Request, _ string) {
 func (s *srv) deleteAccount(w http.ResponseWriter, r *http.Request, admin string) {
 	target := strings.ToLower(r.PathValue("email"))
 	if err := s.store.RemoveObject(r.Context(), s.bucket, vaultKey(target), minio.RemoveObjectOptions{}); err != nil {
-		oops(w, err)
+		oops(w, r, err)
 		return
 	}
 	log.Printf("admin %s xoá vault %s peer=%s cf=%s", admin, target, r.RemoteAddr, r.Header.Get("CF-Connecting-IP"))

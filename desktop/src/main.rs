@@ -65,6 +65,7 @@ enum Ai {
     Skip,
     Stop,
     Close,
+    Quick(usize),
 }
 
 #[derive(Clone, Copy)]
@@ -1160,6 +1161,16 @@ impl App {
                 resp
             })
             .inner;
+        if a.msgs.is_empty() && !a.busy {
+            c.add_space(10.0);
+            c.horizontal(|ui| {
+                for (k, (name, ..)) in agent::RECIPES.iter().enumerate() {
+                    if ui::chip(ui, &format!("{}  {name}", ic::DOWNLOAD_SIMPLE)).clicked() {
+                        act = Some(Ai::Quick(k));
+                    }
+                }
+            });
+        }
         if a.busy || a.running {
             c.add_space(10.0);
             c.horizontal(|ui| {
@@ -1212,7 +1223,7 @@ impl App {
         }
         let idle = !a.busy && !a.running;
         match act {
-            Some(Ai::Send) if idle => {
+            Some(act @ (Ai::Send | Ai::Quick(_))) if idle => {
                 let scr = s.screen();
                 let a = s.ai.as_mut().unwrap();
                 a.focus = true;
@@ -1220,7 +1231,10 @@ impl App {
                     a.note = tr("Chưa có OpenRouter key, thêm trong Cài đặt", "No OpenRouter key, add one in Settings").into();
                     a.err = true;
                 } else {
-                    let t = std::mem::take(&mut a.input);
+                    let t = match act {
+                        Ai::Quick(k) => agent::recipe(k),
+                        _ => std::mem::take(&mut a.input),
+                    };
                     a.say(t.trim(), &scr);
                 }
             }

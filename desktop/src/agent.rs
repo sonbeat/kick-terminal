@@ -5,6 +5,23 @@ After each command you get the exit code and the terminal screen (ignore the [ki
 Check the OS first when it matters. If you don't know how to install something, read its website or GitHub README with curl, or ask the user. \
 When the task is done, or the user must decide something, reply without a code block. Reply in the user's language, very short.";
 
+/// Cài nhanh: tên, lệnh chính thức, việc sau khi cài
+pub const RECIPES: [(&str, &str, &str); 5] = [
+    ("Litepod", "curl -fsSL https://litepod.sh/install.sh | bash", "needs 1 CPU, 800 MB RAM minimum; at the end show the panel URL"),
+    ("Coolify", "curl -fsSL https://cdn.coollabs.io/coolify/install.sh | sudo bash", "needs 2 CPU, 2 GB RAM, 10 GB disk; at the end show the panel URL (port 8000)"),
+    ("Dokploy", "curl -sSL https://dokploy.com/install.sh | sh", "run as root on a non-container Linux; ports 80, 443, 3000 must be free; at the end show the panel URL (port 3000)"),
+    ("Claude Code", "curl -fsSL https://claude.ai/install.sh | bash", "afterwards make sure ~/.local/bin is in PATH, then tell the user to run `claude` to sign in"),
+    ("OpenClaw", "curl -fsSL https://openclaw.ai/install.sh | bash -s -- --no-onboard", "afterwards tell the user to run `openclaw onboard --install-daemon` to finish setup"),
+];
+
+pub fn recipe(i: usize) -> String {
+    let (name, cmd, note) = RECIPES[i];
+    match kick::is_en() {
+        true => format!("Install {name} for me. Official installer: `{cmd}`. Notes: {note}."),
+        false => format!("Cài {name} giúp tôi. Lệnh cài chính thức: `{cmd}`. Lưu ý (trả lời tiếng Việt): {note}."),
+    }
+}
+
 #[derive(Default)]
 pub struct Agent {
     pub input: String,

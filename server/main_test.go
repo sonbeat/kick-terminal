@@ -52,6 +52,17 @@ func TestToken(t *testing.T) {
 	}
 }
 
+func TestLang(t *testing.T) {
+	r := httptest.NewRequest("GET", "/", nil)
+	if tr(r, "vi", "en") != "vi" {
+		t.Fatal("mặc định phải tiếng Việt")
+	}
+	r.Header.Set("Accept-Language", "en")
+	if tr(r, "vi", "en") != "en" || !redirEn("http://127.0.0.1:5/cb?lang=en") || redirEn("kickterm://auth") {
+		t.Fatal("chọn ngôn ngữ sai")
+	}
+}
+
 func TestRedirect(t *testing.T) {
 	for raw, want := range map[string]bool{
 		"kickterm://auth":               true,
@@ -137,6 +148,13 @@ func TestVaultE2E(t *testing.T) {
 
 	c, b := call("GET", "/api/v1/vault", "", "")
 	expect(401, c, b, "không token")
+	req, _ := http.NewRequest("GET", ts.URL+"/api/v1/vault", nil)
+	req.Header.Set("Accept-Language", "en")
+	if res, err := client.Do(req); err != nil {
+		t.Fatal(err)
+	} else if eb, _ := io.ReadAll(res.Body); !strings.Contains(string(eb), "Not signed in") {
+		t.Fatal("lỗi tiếng Anh:", string(eb))
+	}
 	c, b = call("GET", "/api/v1/vault", "c@y.com", "")
 	expect(401, c, b, "email ngoài allowlist")
 	s.store.RemoveObject(ctx, s.bucket, vaultKey("a@x.com"), minio.RemoveObjectOptions{})
@@ -191,5 +209,9 @@ func TestVaultE2E(t *testing.T) {
 	expect(302, c, b, "huỷ đăng nhập")
 	if !strings.HasPrefix(b, "kickterm://auth?error=") {
 		t.Fatal("huỷ phải quay về app kèm error:", b)
+	}
+	_, b = call("GET", "/api/v1/auth/google/callback?state="+s.sign("s:kickterm://auth?lang=en", time.Minute), "", "")
+	if !strings.Contains(b, "error=Sign-in+cancelled") {
+		t.Fatal("huỷ tiếng Anh:", b)
 	}
 }

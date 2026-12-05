@@ -184,17 +184,18 @@ pub fn call(method: &str, path: &str, body: Option<&str>) -> Result<(u16, String
     let token = get_secret("session").ok_or_else(|| anyhow!(tr("chưa đăng nhập, chạy: kick login", "not signed in, run: kick login")))?;
     let url = format!("{}/api/v1{path}", api());
     let auth = format!("Bearer {token}");
+    let lang = if crate::is_en() { "en" } else { "vi" };
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .http_status_as_error(false)
         .timeout_global(Some(std::time::Duration::from_secs(120)))
         .build()
         .into();
     let mut res = match method {
-        "GET" => agent.get(&url).header("Authorization", &auth).call()?,
-        "DELETE" => agent.delete(&url).header("Authorization", &auth).call()?,
+        "GET" => agent.get(&url).header("Authorization", &auth).header("Accept-Language", lang).call()?,
+        "DELETE" => agent.delete(&url).header("Authorization", &auth).header("Accept-Language", lang).call()?,
         m => {
             let r = if m == "PUT" { agent.put(&url) } else { agent.post(&url) };
-            r.header("Authorization", &auth).header("Content-Type", "application/json").send(body.unwrap_or(""))?
+            r.header("Authorization", &auth).header("Accept-Language", lang).header("Content-Type", "application/json").send(body.unwrap_or(""))?
         }
     };
     let code = res.status().as_u16();
@@ -219,7 +220,8 @@ fn push(body: &str) -> Result<()> {
 pub fn login() -> Result<String> {
     use std::io::{Read, Write};
     let l = std::net::TcpListener::bind("127.0.0.1:0")?;
-    let url = format!("{}/api/v1/auth/google?redirect=http://127.0.0.1:{}/cb", api(), l.local_addr()?.port());
+    let lang = if crate::is_en() { "%3Flang%3Den" } else { "" };
+    let url = format!("{}/api/v1/auth/google?redirect=http://127.0.0.1:{}/cb{lang}", api(), l.local_addr()?.port());
     println!("{}\n{url}", tr("Đăng nhập Google trong trình duyệt (không tự mở thì bấm link):", "Sign in with Google in the browser (open the link if it does not open):"));
     open_browser(&url);
     loop {
