@@ -97,6 +97,7 @@ pub struct Session {
     size: (usize, usize),
     wheel: f32,
     id: Id,
+    pub ai: Option<crate::agent::Agent>,
 }
 
 impl Session {
@@ -108,7 +109,7 @@ impl Session {
         let emu = Arc::new(Mutex::new(Emu { term, parser: Processor::new() }));
         let state = Arc::new(Mutex::new(State::Connecting));
         rt.spawn(run(h.clone(), k, rx, emu.clone(), state.clone(), ctx.clone()));
-        Session { name: h.name, emu, tx, state, extra, size: (100, 30), wheel: 0.0, id: Id::unique(("term", n)) }
+        Session { name: h.name, emu, tx, state, extra, size: (100, 30), wheel: 0.0, id: Id::unique(("term", n)), ai: None }
     }
 
     pub fn state(&self) -> State {
@@ -125,6 +126,25 @@ impl Session {
 
     pub fn send(&self, b: impl Into<Vec<u8>>) {
         self.tx.send(Cmd::Data(b.into())).ok();
+    }
+
+    pub fn key(&self) -> Id {
+        self.id
+    }
+
+    pub fn focused(&self, ctx: &Context) -> bool {
+        ctx.memory(|m| m.has_focus(self.id))
+    }
+
+    /// 80 dòng cuối màn hình
+    pub fn screen(&self) -> String {
+        let g = self.emu.lock().unwrap();
+        let t = &g.term;
+        let rows = t.screen_lines() as i32;
+        let top = (rows - 80).max(-(t.history_size() as i32));
+        let s = t.bounds_to_string(Point::new(Line(top), Column(0)), Point::new(Line(rows - 1), t.last_column()));
+        s.lines().map(str::trim_end).collect::<Vec<_>>().join("
+").trim().to_string()
     }
 
     pub fn show(&mut self, ui: &mut Ui, rect: Rect) {

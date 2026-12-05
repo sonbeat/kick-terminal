@@ -11,6 +11,7 @@ pub const ICON_COLORS: [u32; 8] = [0xffffff, 0x7c6dff, 0x4c8dff, 0x3ecf8e, 0xffd
 
 pub struct Pal {
     pub name: &'static str,
+    pub en: &'static str,
     pub mono: bool,
     pub app_bg: Color32,
     pub workspace: Color32,
@@ -36,10 +37,11 @@ pub struct Pal {
 }
 
 // Nền tối KICK DAW, chỉ đổi màu nhấn
-fn dark(name: &'static str, accent: u32) -> Pal {
+fn dark(name: &'static str, en: &'static str, accent: u32) -> Pal {
     let a = hex(accent);
     Pal {
         name,
+        en,
         mono: false,
         app_bg: hex(0x131313),
         workspace: hex(0x161616),
@@ -73,12 +75,25 @@ fn mono() -> Pal {
         accent_bg: hex(0x2a2a2a),
         ok: Color32::WHITE,
         warn: hex(0x8a8a8a),
-        ..dark("Đen trắng", 0xffffff)
+        ..dark("Đen trắng", "Mono", 0xffffff)
     }
 }
 
-pub static PALS: LazyLock<Vec<Pal>> = LazyLock::new(|| vec![dark("KICK", 0x7c6dff), mono(), dark("Xanh dương", 0x4c8dff), dark("Xanh lá", 0x3ecf8e), dark("Cam", 0xff8a3d), dark("Hồng", 0xff5c9a)]);
+pub static PALS: LazyLock<Vec<Pal>> = LazyLock::new(|| vec![dark("KICK", "KICK", 0x7c6dff), mono(), dark("Xanh dương", "Blue", 0x4c8dff), dark("Xanh lá", "Green", 0x3ecf8e), dark("Cam", "Orange", 0xff8a3d), dark("Hồng", "Pink", 0xff5c9a)]);
 static THEME: AtomicUsize = AtomicUsize::new(0);
+static LANG: AtomicUsize = AtomicUsize::new(0);
+
+pub fn tr(vi: &'static str, en: &'static str) -> &'static str {
+    if LANG.load(Relaxed) == 1 { en } else { vi }
+}
+
+pub fn lang() -> usize {
+    LANG.load(Relaxed)
+}
+
+pub fn set_lang(i: usize) {
+    LANG.store(i, Relaxed);
+}
 
 pub fn pal() -> &'static Pal {
     &PALS[THEME.load(Relaxed).min(PALS.len() - 1)]
@@ -88,15 +103,15 @@ pub fn theme() -> usize {
     THEME.load(Relaxed)
 }
 
-/// (theme, icon) lưu ở ~/.kick/look
-pub fn prefs() -> (usize, usize) {
+/// (theme, icon, lang) lưu ở ~/.kick/look
+pub fn prefs() -> (usize, usize, usize) {
     let s = std::fs::read_to_string(kick::vault::dir().join("look")).unwrap_or_default();
     let mut it = s.split_whitespace().map(|x| x.parse().unwrap_or(0));
-    (it.next().unwrap_or(0).min(PALS.len() - 1), it.next().unwrap_or(0).min(ICON_COLORS.len() - 1))
+    (it.next().unwrap_or(0).min(PALS.len() - 1), it.next().unwrap_or(0).min(ICON_COLORS.len() - 1), it.next().unwrap_or(0).min(1))
 }
 
-pub fn save_prefs(theme: usize, icon: usize) {
-    std::fs::write(kick::vault::dir().join("look"), format!("{theme} {icon}")).ok();
+pub fn save_prefs(icon: usize) {
+    std::fs::write(kick::vault::dir().join("look"), format!("{} {icon} {}", theme(), lang())).ok();
 }
 
 pub fn set_theme(ctx: &Context, i: usize) {

@@ -37,7 +37,7 @@ pub fn google_button(ui: &mut Ui, w: f32) -> Response {
     let p = ui.painter();
     p.rect(r, 20, if resp.hovered() { hex(0xf1f3f4) } else { Color32::WHITE }, Stroke::new(1.0, hex(0x747775)), StrokeKind::Inside);
     let font = medium(14.5);
-    let g = p.layout_no_wrap("Đăng nhập bằng Google".into(), font, hex(0x1f1f1f));
+    let g = p.layout_no_wrap(tr("Đăng nhập bằng Google", "Sign in with Google").into(), font, hex(0x1f1f1f));
     let x = r.center().x - (20.0 + 12.0 + g.size().x) / 2.0;
     let logo = Rect::from_min_size(pos2(x, r.center().y - 10.0), vec2(20.0, 20.0));
     Image::new(include_image!("../assets/google-g.svg")).fit_to_exact_size(logo.size()).paint_at(ui, logo);
@@ -208,7 +208,7 @@ pub fn select(ui: &mut Ui, id: Id, options: &[String], selected: Option<usize>, 
             if searchable {
                 let sr = Rect::from_min_size(pr.min + vec2(6.0, 6.0), vec2(pr.width() - 12.0, 32.0));
                 p.rect(sr, 6, pal().field, Stroke::new(1.0, pal().field_border), StrokeKind::Inside);
-                let te = ui.put(sr.shrink2(vec2(8.0, 0.0)), TextEdit::singleline(&mut st.search).hint_text(RichText::new("Tìm…").color(pal().muted)).frame(Frame::NONE).font(regular(14.0)).align(Align2::LEFT_CENTER));
+                let te = ui.put(sr.shrink2(vec2(8.0, 0.0)), TextEdit::singleline(&mut st.search).hint_text(RichText::new(tr("Tìm…", "Search…")).color(pal().muted)).frame(Frame::NONE).font(regular(14.0)).align(Align2::LEFT_CENTER));
                 if std::mem::take(&mut st.focus) {
                     te.request_focus();
                 }
@@ -223,7 +223,7 @@ pub fn select(ui: &mut Ui, id: Id, options: &[String], selected: Option<usize>, 
             st.scroll = st.scroll.clamp(0.0, (hits.len() as f32 * ROW - list_h).max(0.0));
             let lp = p.with_clip_rect(list);
             if hits.is_empty() {
-                lp.text(pos2(list.left() + 10.0, list.center().y), Align2::LEFT_CENTER, "Không có", regular(14.0), pal().muted);
+                lp.text(pos2(list.left() + 10.0, list.center().y), Align2::LEFT_CENTER, tr("Không có", "Nothing"), regular(14.0), pal().muted);
             }
             for (k, &i) in hits.iter().enumerate() {
                 let row = Rect::from_min_size(pos2(list.left(), list.top() + k as f32 * ROW - st.scroll), vec2(list.width(), ROW));
@@ -313,7 +313,7 @@ impl<A> Confirm<A> {
             if ok.clicked() && ok_enabled {
                 out = Some(true);
             }
-            if button(&mut child, "Huỷ", Kind::Ghost).clicked() {
+            if button(&mut child, tr("Huỷ", "Cancel"), Kind::Ghost).clicked() {
                 out = Some(false);
             }
             if !ok_enabled {

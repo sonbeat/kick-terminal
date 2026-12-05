@@ -1,4 +1,5 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+mod agent;
 mod caption;
 mod icon;
 mod term;
@@ -9,6 +10,7 @@ use eframe::egui::*;
 use egui_phosphor::regular as ic;
 use kick::ssh;
 use kick::vault::{self, Host, Vault};
+use agent::Agent;
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant};
@@ -40,6 +42,7 @@ enum Done {
     Vault(Vault, Option<&'static str>),
     Email(String),
     Answer(String),
+    Agent(Id, Result<String, String>),
     Msg(&'static str),
 }
 
@@ -54,6 +57,14 @@ enum Act {
     DelHost(String),
     DelKey(String),
     Logout,
+}
+
+enum Ai {
+    Send,
+    Run,
+    Skip,
+    Stop,
+    Close,
 }
 
 #[derive(Clone, Copy)]
@@ -96,7 +107,8 @@ struct App {
 
 impl App {
     fn new(cc: &eframe::CreationContext) -> Self {
-        let (look, icon) = theme::prefs();
+        let (look, icon, lang) = theme::prefs();
+        theme::set_lang(lang);
         theme::install(&cc.egui_ctx, look);
         caption::install(cc);
         let (tx, rx) = channel();
@@ -165,6 +177,9 @@ impl App {
                 let (h, port) = addr.rsplit_once(':').map(|(h, p)| (h, p.parse().unwrap_or(22))).unwrap_or((addr, 22));
                 self.vault.hosts.push(Host { name: "test".into(), host: h.into(), port, user: user.into(), password: password.into(), tmux: true, ..Default::default() });
                 self.connect("test");
+                if let Ok(c) = std::env::var("KICK_TEST_AI") {
+                    self.tabs[0].ai = Some(Agent { note: "Kiểm tra hệ điều hành trước.".into(), cmd: Some(c), ..Default::default() });
+                }
             }
             _ => {}
         }
@@ -215,6 +230,12 @@ impl App {
                     self.job(|| Ok(Done::Vault(vault::load()?, None)));
                 }
                 Ok(Done::Answer(a)) => self.answer = a,
+                Ok(Done::Agent(id, r)) => {
+                    if let Some(a) = self.tabs.iter_mut().find(|s| s.key() == id).and_then(|s| s.ai.as_mut()) {
+                        a.reply(r);
+                        a.focus = true;
+                    }
+                }
                 Ok(Done::Msg(m)) => self.toast(m, false),
                 Err(e) if e.contains(vault::NEED_MASTER) => self.stage = Stage::Unlock,
                 Err(e) if self.stage == Stage::Unlock => self.err = e,
@@ -238,7 +259,7 @@ impl App {
             "" => None,
             kn => match self.vault.keys.iter().find(|k| k.name == kn) {
                 Some(k) => Some(k.clone()),
-                None => return self.toast(format!("Không có key {kn}"), true),
+                None => return self.toast(format!("{} {kn}", tr("Không có key", "Missing key")), true),
             },
         };
         self.next_id += 1;
@@ -295,11 +316,11 @@ impl App {
         match a {
             Act::DelHost(n) => {
                 self.panel = None;
-                self.edit("Đã xoá host", move |v| Ok(v.hosts.retain(|h| h.name != n)));
+                self.edit(tr("Đã xoá host", "Host deleted"), move |v| Ok(v.hosts.retain(|h| h.name != n)));
             }
             Act::DelKey(n) => {
                 self.panel = None;
-                self.edit("Đã xoá key", move |v| Ok(v.keys.retain(|k| k.name != n)));
+                self.edit(tr("Đã xoá key", "Key deleted"), move |v| Ok(v.keys.retain(|k| k.name != n)));
             }
             Act::Logout => {
                 vault::logout();
@@ -333,7 +354,7 @@ impl App {
         let tab_h = 30.0;
         let y = r.bottom() - tab_h;
         let n = self.tabs.len();
-        let space = r.width() - NAV_W - 140.0 - 60.0;
+        let space = r.width() - NAV_W - 140.0 - 140.0;
         let tw = if n == 0 { 180.0 } else { (space / n as f32).clamp(90.0, 200.0) };
         let mut close = None;
         let tab = |rect: Rect, active: bool, hovered: bool| {
@@ -400,6 +421,17 @@ impl App {
                 }
             }
         }
+        if let Some(a) = self.active.filter(|_| main) {
+            let ar = Rect::from_min_size(pos2(r.right() - 138.0 - 76.0, y + 3.0), vec2(68.0, tab_h - 6.0));
+            let resp = ui.interact(ar, Id::unique("tab_ai"), Sense::click());
+            let on = self.tabs[a].ai.is_some();
+            let t = anim(&ctx, resp.id, resp.hovered());
+            p.rect_filled(ar, 7, pal().hover.gamma_multiply(t));
+            p.text(ar.center(), Align2::CENTER_CENTER, format!("{}  AI", ic::SPARKLE), medium(13.0), if on { pal().accent_soft } else { pal().text_soft.lerp_to_gamma(pal().text, t) });
+            if resp.clicked() {
+                self.toggle_ai(a);
+            }
+        }
         if let Some(i) = close {
             self.close_tab(i);
         }
@@ -441,10 +473,10 @@ impl App {
                 ui.horizontal(|ui| {
                     ui.add_space(86.0);
                     ui.spinner();
-                    ui.label(RichText::new(if self.email.is_some() { "Đang mở vault…" } else { "Đang chờ trình duyệt…" }).color(pal().text_soft));
+                    ui.label(RichText::new(if self.email.is_some() { tr("Đang mở vault…", "Opening vault…") } else { tr("Đang chờ trình duyệt…", "Waiting for browser…") }).color(pal().text_soft));
                 });
                 ui.add_space(16.0);
-                if button_w(&mut ui, "Huỷ", Kind::Ghost, 360.0).clicked() {
+                if button_w(&mut ui, tr("Huỷ", "Cancel"), Kind::Ghost, 360.0).clicked() {
                     self.stage = Stage::Login;
                 }
             }
@@ -452,24 +484,24 @@ impl App {
                 ui.label(RichText::new(self.email.clone().unwrap_or_default()).color(pal().text_soft));
                 ui.add_space(6.0);
                 ui.with_layout(Layout::top_down(Align::Min), |ui| {
-                    label(ui, "Vault cũ: nhập master password một lần");
+                    label(ui, tr("Vault cũ: nhập master password một lần", "Old vault: enter the master password once"));
                     let f = field(ui, &mut self.master, "", true);
                     if !self.err.is_empty() {
                         ui.add_space(6.0);
                         ui.label(RichText::new(&self.err).color(pal().danger));
                     }
                     ui.add_space(16.0);
-                    let go = button_w(ui, if self.busy > 0 { "Đang mở…" } else { "Mở khoá" }, Kind::Primary, 360.0).clicked() || f.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+                    let go = button_w(ui, if self.busy > 0 { tr("Đang mở…", "Opening…") } else { tr("Mở khoá", "Unlock") }, Kind::Primary, 360.0).clicked() || f.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
                     if go && self.busy == 0 && !self.master.is_empty() {
                         self.err.clear();
                         let m = self.master.clone();
                         self.job(move || {
                             vault::set_secret("master", &m)?;
-                            Ok(Done::Vault(vault::load_fresh()?, Some("Đã chuyển vault sang khoá tài khoản Google")))
+                            Ok(Done::Vault(vault::load_fresh()?, Some(tr("Đã chuyển vault sang khoá tài khoản Google", "Vault now uses your Google account key"))))
                         });
                     }
                     ui.add_space(8.0);
-                    if button_w(ui, "Đổi tài khoản", Kind::Ghost, 360.0).clicked() {
+                    if button_w(ui, tr("Đổi tài khoản", "Switch account"), Kind::Ghost, 360.0).clicked() {
                         self.run(Act::Logout);
                     }
                 });
@@ -480,8 +512,8 @@ impl App {
     fn nav(&mut self, ui: &mut Ui, r: Rect) {
         let p = ui.painter().clone();
         p.rect_filled(r, 0, pal().workspace);
-        let items = [(Page::Hosts, ic::HARD_DRIVES, "Hosts"), (Page::Keys, ic::KEY, "Keychain"), (Page::Ai, ic::SPARKLE, "AI"), (Page::Settings, ic::GEAR_SIX, "Cài đặt")];
-        let row = |k: f32| Rect::from_min_size(pos2(r.left() + 10.0, r.top() + 14.0 + k * 44.0), vec2(r.width() - 20.0, 40.0));
+        let items = [(Page::Hosts, ic::HARD_DRIVES, "Hosts"), (Page::Keys, ic::KEY, "Keychain"), (Page::Ai, ic::SPARKLE, "AI"), (Page::Settings, ic::GEAR_SIX, tr("Cài đặt", "Settings"))];
+        let row = |k: f32| Rect::from_min_size(pos2(r.left() + 10.0, r.top() + 24.0 + k * 44.0), vec2(r.width() - 20.0, 40.0));
         let cur = items.iter().position(|x| x.0 == self.page).unwrap_or(0);
         let y = glide(ui.ctx(), Id::unique("nav_y"), cur as f32);
         let hover_at = ui.input(|i| i.pointer.hover_pos()).and_then(|h| (0..items.len()).find(|&k| k != cur && row(k as f32).contains(h)));
@@ -570,7 +602,7 @@ impl App {
                     let cresp = ui.interact(cb, id.with("go"), Sense::click());
                     let ch = anim(&ctx, cresp.id, cresp.hovered());
                     p.rect(cb, 8, pal().field.lerp_to_gamma(pal().outline, ch).gamma_multiply(k), Stroke::new(1.0, pal().outline.gamma_multiply(k)), StrokeKind::Inside);
-                    p.text(cb.center(), Align2::CENTER_CENTER, "Kết nối", medium(13.0), pal().text.gamma_multiply(k));
+                    p.text(cb.center(), Align2::CENTER_CENTER, tr("Kết nối", "Connect"), medium(13.0), pal().text.gamma_multiply(k));
                     if cresp.clicked() {
                         hit = Some(CardHit::Open);
                     }
@@ -592,7 +624,7 @@ impl App {
                 on(self, i, hh);
             }
             resp.context_menu(|ui| {
-                for (label, hit) in [(if connect { "Kết nối" } else { "Mở" }, CardHit::Open), ("Sửa", CardHit::Edit), ("Xoá", CardHit::Delete)] {
+                for (label, hit) in [(if connect { tr("Kết nối", "Connect") } else { tr("Mở", "Open") }, CardHit::Open), (tr("Sửa", "Edit"), CardHit::Edit), (tr("Xoá", "Delete"), CardHit::Delete)] {
                     if ui.button(label).clicked() {
                         on(self, i, hit);
                         ui.close();
@@ -608,12 +640,12 @@ impl App {
             let r = Rect::from_min_max(row.min, pos2(row.right() - 108.0, row.bottom()));
             ui.painter().rect(r, 10, pal().field, Stroke::new(1.0, pal().field_border), StrokeKind::Inside);
             ui.painter().text(pos2(r.left() + 16.0, r.center().y), Align2::LEFT_CENTER, ic::MAGNIFYING_GLASS, regular(17.0), pal().muted);
-            let te = TextEdit::singleline(&mut self.search).hint_text(RichText::new("Tìm host hoặc ssh user@host…").color(pal().muted)).frame(Frame::NONE).font(regular(15.0)).align(Align2::LEFT_CENTER);
+            let te = TextEdit::singleline(&mut self.search).hint_text(RichText::new(tr("Tìm host hoặc ssh user@host…", "Search hosts or ssh user@host…")).color(pal().muted)).frame(Frame::NONE).font(regular(15.0)).align(Align2::LEFT_CENTER);
             let resp = ui.put(Rect::from_min_max(r.min + vec2(42.0, 0.0), r.max - vec2(12.0, 0.0)), te);
             let br = Rect::from_min_max(pos2(row.right() - 100.0, row.top()), row.max);
             let b = ui.interact(br, Id::unique("quick_connect"), Sense::click());
             ui.painter().rect_filled(br, 10, if b.hovered() { pal().accent_hover } else { pal().accent });
-            ui.painter().text(br.center(), Align2::CENTER_CENTER, "Connect", semibold(14.0), pal().on_accent);
+            ui.painter().text(br.center(), Align2::CENTER_CENTER, "Connect", regular(14.0), pal().on_accent);
             if b.clicked() || resp.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
                 self.quick();
             }
@@ -628,7 +660,7 @@ impl App {
         let live = |n: &str| self.tabs.iter().any(|s| s.name == n && s.state() == State::Ready);
         let items: Vec<_> = self.filtered().iter().map(|h| (h.name.clone(), format!("{}@{}{}", h.user, h.host, if h.port == 22 { String::new() } else { format!(":{}", h.port) }), ic::HARD_DRIVES, live(&h.name))).collect();
         if items.is_empty() {
-            ui.label(RichText::new(if self.vault.hosts.is_empty() { "Chưa có host" } else { "Không tìm thấy" }).color(pal().muted));
+            ui.label(RichText::new(if self.vault.hosts.is_empty() { tr("Chưa có host", "No hosts yet") } else { tr("Không tìm thấy", "No results") }).color(pal().muted));
             return;
         }
         let names: Vec<String> = items.iter().map(|x| x.0.clone()).collect();
@@ -646,7 +678,7 @@ impl App {
                 match hit {
                     CardHit::Open => app.connect(&name),
                     CardHit::Edit => app.open_host(app.vault.hosts.iter().find(|h| h.name == name).cloned()),
-                    CardHit::Delete => app.confirm = Some(Confirm::new("Xoá host?", format!("Xoá {name} khỏi vault trên mọi máy."), "Xoá", Act::DelHost(name))),
+                    CardHit::Delete => app.confirm = Some(del_host(name)),
                 }
             })
         });
@@ -677,7 +709,7 @@ impl App {
             let mr = Rect::from_min_size(pos2(r.left(), r.bottom() + 4.0), vec2(200.0, 80.0));
             Area::new(Id::unique("keymenu")).order(Order::Foreground).fixed_pos(mr.min).show(ui.ctx(), |ui| {
                 ui.painter().rect(mr, 8, pal().surface, Stroke::new(1.0, pal().outline), StrokeKind::Inside);
-                for (k, (icon, name)) in [(ic::KEY, "Tạo key ED25519"), (ic::FILE_ARROW_UP, "Nhập key có sẵn")].into_iter().enumerate() {
+                for (k, (icon, name)) in [(ic::KEY, tr("Tạo key ED25519", "Generate ED25519 key")), (ic::FILE_ARROW_UP, tr("Nhập key có sẵn", "Import existing key"))].into_iter().enumerate() {
                     let ir = Rect::from_min_size(mr.min + vec2(4.0, 4.0 + k as f32 * 36.0), vec2(192.0, 36.0));
                     let resp = ui.interact(ir, Id::unique(("keymenu", k)), Sense::click());
                     if resp.hovered() {
@@ -698,7 +730,7 @@ impl App {
         ui.label(RichText::new("Keys").font(semibold(15.0)));
         ui.add_space(10.0);
         if self.vault.keys.is_empty() {
-            ui.label(RichText::new("Chưa có key").color(pal().muted));
+            ui.label(RichText::new(tr("Chưa có key", "No keys yet")).color(pal().muted));
             return;
         }
         let used = |n: &str| self.vault.hosts.iter().filter(|h| h.key == n).count();
@@ -719,18 +751,18 @@ impl App {
         ui.label(RichText::new("AI").font(semibold(20.0)));
         ui.add_space(14.0);
         if self.vault.openrouter_key.is_empty() {
-            ui.label(RichText::new("Chưa có OpenRouter key").color(pal().muted));
+            ui.label(RichText::new(tr("Chưa có OpenRouter key", "No OpenRouter key")).color(pal().muted));
             ui.add_space(10.0);
-            if button(ui, "Mở Cài đặt", Kind::Ghost).clicked() {
+            if button(ui, tr("Mở Cài đặt", "Open Settings"), Kind::Ghost).clicked() {
                 self.page = Page::Settings;
             }
             return;
         }
-        let resp = ui::area(ui, &mut self.question, "Hỏi lệnh Linux, lỗi VPS…  (Ctrl+Enter để gửi)", 4, false);
+        let resp = ui::area(ui, &mut self.question, tr("Hỏi lệnh Linux, lỗi VPS…  (Ctrl+Enter để gửi)", "Ask about Linux commands, VPS errors…  (Ctrl+Enter to send)"), 4, false);
         ui.add_space(12.0);
         let send = resp.has_focus() && ui.input(|i| i.modifiers.command && i.key_pressed(Key::Enter));
         ui.horizontal(|ui| {
-            if (button(ui, if self.busy > 0 { "Đang hỏi…" } else { "Hỏi" }, Kind::Primary).clicked() || send) && self.busy == 0 && !self.question.trim().is_empty() {
+            if (button(ui, if self.busy > 0 { tr("Đang hỏi…", "Asking…") } else { tr("Hỏi", "Ask") }, Kind::Primary).clicked() || send) && self.busy == 0 && !self.question.trim().is_empty() {
                 let (v, q) = (self.vault.clone(), self.question.clone());
                 self.answer.clear();
                 self.job(move || Ok(Done::Answer(vault::ask(&v, &q)?)));
@@ -756,36 +788,44 @@ impl App {
                 ui.add_space((ui.available_width() - w) / 2.0);
                 ui.vertical(|ui| {
                     ui.set_width(w);
-                    ui.label(RichText::new("Tài khoản").font(semibold(16.0)));
+                    ui.label(RichText::new(tr("Tài khoản", "Account")).font(semibold(16.0)));
                     ui.add_space(8.0);
-                    ui.horizontal(|ui| {
+                    ui.allocate_ui_with_layout(vec2(w, 40.0), Layout::left_to_right(Align::Center), |ui| {
                         ui.label(RichText::new(self.email.clone().unwrap_or_default()).color(pal().text_soft));
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            if button(ui, &format!("{}  Đăng xuất", ic::SIGN_OUT), Kind::Ghost).clicked() {
-                                let mut c = Confirm::new("Đăng xuất?", "Máy này quên vault. Vault trên cloud vẫn còn.", "Đăng xuất", Act::Logout);
+                            if button(ui, &format!("{}  {}", ic::SIGN_OUT, tr("Đăng xuất", "Sign out")), Kind::Ghost).clicked() {
+                                let mut c = Confirm::new(tr("Đăng xuất?", "Sign out?"), tr("Máy này quên vault. Vault trên cloud vẫn còn.", "This device forgets the vault. The cloud vault stays."), tr("Đăng xuất", "Sign out"), Act::Logout);
                                 c.danger = false;
                                 self.confirm = Some(c);
                             }
                         });
                     });
                     ui.add_space(28.0);
-                    ui.label(RichText::new("Giao diện").font(semibold(16.0)));
+                    ui.label(RichText::new(tr("Giao diện", "Appearance")).font(semibold(16.0)));
                     ui.add_space(12.0);
                     self.themes(ui);
                     ui.add_space(20.0);
-                    ui.label(RichText::new("Icon app").font(semibold(16.0)));
+                    ui.label(RichText::new(tr("Icon app", "App icon")).font(semibold(16.0)));
                     ui.add_space(12.0);
                     self.icons(ui);
+                    ui.add_space(20.0);
+                    ui.label(RichText::new(tr("Ngôn ngữ", "Language")).font(semibold(16.0)));
+                    ui.add_space(12.0);
+                    let mut l = theme::lang();
+                    if ui.allocate_ui(vec2(320.0, 40.0), |ui| ui::pills(ui, &["Tiếng Việt", "English"], &mut l)).inner {
+                        theme::set_lang(l);
+                        theme::save_prefs(self.icon);
+                    }
                     ui.add_space(28.0);
                     ui.label(RichText::new("OpenRouter").font(semibold(16.0)));
                     label(ui, "API key");
-                    field(ui, &mut self.ai_key, if self.vault.openrouter_key.is_empty() { "sk-or-…" } else { "Đã lưu · nhập để đổi" }, true);
+                    field(ui, &mut self.ai_key, if self.vault.openrouter_key.is_empty() { "sk-or-…" } else { tr("Đã lưu · nhập để đổi", "Saved · type to change") }, true);
                     label(ui, "Model");
                     field(ui, &mut self.model, vault::DEFAULT_MODEL, false);
                     ui.add_space(16.0);
-                    if button(ui, "Lưu", Kind::Primary).clicked() {
+                    if button(ui, tr("Lưu", "Save"), Kind::Primary).clicked() {
                         let (key, model) = (std::mem::take(&mut self.ai_key), self.model.trim().to_string());
-                        self.edit("Đã lưu", move |v| {
+                        self.edit(tr("Đã lưu", "Saved"), move |v| {
                             if !key.trim().is_empty() {
                                 v.openrouter_key = key.trim().into();
                             }
@@ -817,7 +857,7 @@ impl App {
             p.rect_filled(Rect::from_min_size(pv.min + vec2(40.0, 9.0), vec2(pv.width() - 50.0, 5.0)), 3, t.muted.gamma_multiply(0.6));
             p.rect_filled(Rect::from_min_size(pv.min + vec2(40.0, 19.0), vec2(pv.width() - 70.0, 5.0)), 3, t.muted.gamma_multiply(0.35));
             p.rect_filled(Rect::from_min_size(pos2(pv.left() + 40.0, pv.bottom() - 16.0), vec2(34.0, 11.0)), 6, t.accent);
-            p.text(pos2(r.left() + 12.0, r.bottom() - 17.0), Align2::LEFT_CENTER, t.name, medium(13.0), pal().text);
+            p.text(pos2(r.left() + 12.0, r.bottom() - 17.0), Align2::LEFT_CENTER, tr(t.name, t.en), medium(13.0), pal().text);
             if on {
                 let c = pos2(r.right() - 17.0, r.bottom() - 17.0);
                 p.circle_filled(c, 8.0, pal().accent);
@@ -828,7 +868,7 @@ impl App {
             }
             if resp.clicked() && !on {
                 theme::set_theme(&self.ctx, i);
-                theme::save_prefs(i, self.icon);
+                theme::save_prefs(self.icon);
             }
         }
     }
@@ -851,12 +891,12 @@ impl App {
                 }
                 if resp.clicked() && !on {
                     self.icon = i;
-                    theme::save_prefs(theme::theme(), i);
+                    theme::save_prefs(i);
                     let ctx = self.ctx.clone();
                     self.job(move || {
                         ctx.send_viewport_cmd(ViewportCommand::Icon(Some(Arc::new(icon::window(rgb)))));
                         icon::apply(rgb)?;
-                        Ok(Done::Msg("Đã đổi icon"))
+                        Ok(Done::Msg(tr("Đã đổi icon", "Icon changed")))
                     });
                 }
                 ui.add_space(2.0);
@@ -873,10 +913,10 @@ impl App {
         ui.painter().vline(r.left() + 0.5, r.y_range(), Stroke::new(1.0, pal().border));
         let mut ui = ui.new_child(UiBuilder::new().max_rect(r.shrink2(vec2(24.0, 20.0))).layout(Layout::top_down(Align::Min)));
         let title = match &self.panel {
-            Some(Panel::Host { old: Some(_), .. }) => "Sửa host".to_string(),
+            Some(Panel::Host { old: Some(_), .. }) => tr("Sửa host", "Edit host").to_string(),
             Some(Panel::Host { .. }) => "New host".into(),
-            Some(Panel::NewKey(_)) => "Tạo key".into(),
-            Some(Panel::Import(..)) => "Nhập key".into(),
+            Some(Panel::NewKey(_)) => tr("Tạo key", "New key").into(),
+            Some(Panel::Import(..)) => tr("Nhập key", "Import key").into(),
             Some(Panel::Key(n, _)) => n.clone(),
             None => return,
         };
@@ -895,41 +935,41 @@ impl App {
         let mut act: Option<Box<dyn FnOnce(&mut App)>> = None;
         match self.panel.as_mut().unwrap() {
             Panel::Host { old, h, port, auth } => {
-                label(&mut ui, "Tên");
-                field(&mut ui, &mut h.name, "vd: vps-sg", false);
-                label(&mut ui, "Địa chỉ");
-                field(&mut ui, &mut h.host, "IP hoặc domain", false);
+                label(&mut ui, tr("Tên", "Name"));
+                field(&mut ui, &mut h.name, tr("vd: vps-sg", "e.g. vps-sg"), false);
+                label(&mut ui, tr("Địa chỉ", "Address"));
+                field(&mut ui, &mut h.host, tr("IP hoặc domain", "IP or domain"), false);
                 ui.columns(2, |c| {
                     label(&mut c[0], "Port");
                     field(&mut c[0], port, "22", false);
                     label(&mut c[1], "User");
                     field(&mut c[1], &mut h.user, "root", false);
                 });
-                label(&mut ui, "Đăng nhập bằng");
-                ui::pills(&mut ui, &["Mật khẩu", "SSH key"], auth);
+                label(&mut ui, tr("Đăng nhập bằng", "Sign in with"));
+                ui::pills(&mut ui, &[tr("Mật khẩu", "Password"), "SSH key"], auth);
                 if *auth == 0 {
-                    label(&mut ui, "Mật khẩu");
+                    label(&mut ui, tr("Mật khẩu", "Password"));
                     field(&mut ui, &mut h.password, "", true);
                 } else {
                     label(&mut ui, "Key");
                     let sel = keys.iter().position(|k| *k == h.key);
-                    if let Some(i) = ui::select(&mut ui, Id::unique("hostkey"), &keys, sel, if keys.is_empty() { "Chưa có key" } else { "Chọn key" }) {
+                    if let Some(i) = ui::select(&mut ui, Id::unique("hostkey"), &keys, sel, if keys.is_empty() { tr("Chưa có key", "No keys yet") } else { tr("Chọn key", "Choose key") }) {
                         h.key = keys[i].clone();
                     }
                 }
                 ui.add_space(14.0);
-                ui::check(&mut ui, &mut h.tmux, "Giữ phiên khi thoát (tmux)");
+                ui::check(&mut ui, &mut h.tmux, tr("Giữ phiên khi thoát (tmux)", "Keep session on exit (tmux)"));
                 ui.add_space(22.0);
                 ui.horizontal(|ui| {
-                    if button(ui, "Lưu", Kind::Primary).clicked() {
+                    if button(ui, tr("Lưu", "Save"), Kind::Primary).clicked() {
                         let mut h = h.clone();
                         let old = old.clone();
                         h.name = h.name.trim().into();
                         h.host = h.host.trim().into();
                         act = Some(match port.trim().parse::<u16>() {
-                            _ if h.name.is_empty() || h.host.is_empty() => Box::new(|a| a.toast("Thiếu tên hoặc địa chỉ", true)),
-                            Err(_) => Box::new(|a| a.toast("Port sai", true)),
-                            _ if *auth == 1 && h.key.is_empty() => Box::new(|a| a.toast("Chưa chọn key", true)),
+                            _ if h.name.is_empty() || h.host.is_empty() => Box::new(|a| a.toast(tr("Thiếu tên hoặc địa chỉ", "Name or address missing"), true)),
+                            Err(_) => Box::new(|a| a.toast(tr("Port sai", "Invalid port"), true)),
+                            _ if *auth == 1 && h.key.is_empty() => Box::new(|a| a.toast(tr("Chưa chọn key", "No key selected"), true)),
                             Ok(p) => {
                                 h.port = p;
                                 if *auth == 0 {
@@ -939,7 +979,7 @@ impl App {
                                 }
                                 Box::new(move |a| {
                                     a.panel = None;
-                                    a.edit("Đã lưu host", move |v| {
+                                    a.edit(tr("Đã lưu host", "Host saved"), move |v| {
                                         match v.hosts.iter().position(|x| Some(&x.name) == old.as_ref() || x.name == h.name) {
                                             Some(i) => v.hosts[i] = h,
                                             None => v.hosts.push(h),
@@ -955,21 +995,21 @@ impl App {
                             let o = o.clone();
                             act = Some(Box::new(move |a| a.connect(&o)));
                         }
-                        if button(ui, "Xoá", Kind::Ghost).clicked() {
-                            act = Some(Box::new(move |a| a.confirm = Some(Confirm::new("Xoá host?", format!("Xoá {o} khỏi vault trên mọi máy."), "Xoá", Act::DelHost(o)))));
+                        if button(ui, tr("Xoá", "Delete"), Kind::Ghost).clicked() {
+                            act = Some(Box::new(move |a| a.confirm = Some(del_host(o))));
                         }
                     }
                 });
             }
             Panel::NewKey(name) => {
-                label(&mut ui, "Tên key");
-                let f = field(&mut ui, name, "vd: laptop", false);
+                label(&mut ui, tr("Tên key", "Key name"));
+                let f = field(&mut ui, name, tr("vd: laptop", "e.g. laptop"), false);
                 ui.add_space(18.0);
-                if (button(&mut ui, "Tạo key ED25519", Kind::Primary).clicked() || f.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter))) && !name.trim().is_empty() {
+                if (button(&mut ui, tr("Tạo key ED25519", "Generate ED25519 key"), Kind::Primary).clicked() || f.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter))) && !name.trim().is_empty() {
                     let n = name.trim().to_string();
                     act = Some(Box::new(move |a| {
                         a.panel = Some(Panel::Key(n.clone(), None));
-                        a.edit("Đã tạo key", move |v| {
+                        a.edit(tr("Đã tạo key", "Key created"), move |v| {
                             let k = vault::keygen(&n)?;
                             v.keys.retain(|x| x.name != k.name);
                             v.keys.push(k);
@@ -979,13 +1019,13 @@ impl App {
                 }
             }
             Panel::Import(name, pem) => {
-                label(&mut ui, "Tên key");
-                field(&mut ui, name, "vd: id_ed25519", false);
+                label(&mut ui, tr("Tên key", "Key name"));
+                field(&mut ui, name, tr("vd: id_ed25519", "e.g. id_ed25519"), false);
                 label(&mut ui, "Private key");
                 let (dr, dresp) = ui.allocate_exact_size(vec2(ui.available_width(), 72.0), Sense::click());
                 let hover = dresp.hovered() || ui.input(|i| !i.raw.hovered_files.is_empty());
                 ui.painter().rect(dr, 10, if hover { pal().accent_bg } else { pal().field }, Stroke::new(1.0, if hover { pal().accent } else { pal().field_border }), StrokeKind::Inside);
-                ui.painter().text(dr.center(), Align2::CENTER_CENTER, format!("{}  Kéo file key vào đây hoặc bấm để chọn", ic::FILE_ARROW_UP), regular(13.5), pal().text_soft);
+                ui.painter().text(dr.center(), Align2::CENTER_CENTER, format!("{}  {}", ic::FILE_ARROW_UP, tr("Kéo file key vào đây hoặc bấm để chọn", "Drop a key file here or click to choose")), regular(13.5), pal().text_soft);
                 let mut path = ui.input(|i| i.raw.dropped_files.first().map(|f| f.path().to_path_buf()).filter(|p| p.is_file()));
                 if dresp.clicked() {
                     path = rfd::FileDialog::new().set_directory(std::env::home_dir().unwrap_or_default().join(".ssh")).pick_file();
@@ -999,11 +1039,11 @@ impl App {
                 ui.add_space(8.0);
                 ui::area(&mut ui, pem, "-----BEGIN OPENSSH PRIVATE KEY-----", 6, true);
                 ui.add_space(18.0);
-                if button(&mut ui, "Nhập", Kind::Primary).clicked() && !name.trim().is_empty() && !pem.trim().is_empty() {
+                if button(&mut ui, tr("Nhập", "Import"), Kind::Primary).clicked() && !name.trim().is_empty() && !pem.trim().is_empty() {
                     let (n, p) = (name.trim().to_string(), pem.clone());
                     act = Some(Box::new(move |a| {
                         a.panel = Some(Panel::Key(n.clone(), None));
-                        a.edit("Đã nhập key", move |v| {
+                        a.edit(tr("Đã nhập key", "Key imported"), move |v| {
                             let k = vault::import_key(&n, &p)?;
                             v.keys.retain(|x| x.name != k.name);
                             v.keys.push(k);
@@ -1017,7 +1057,7 @@ impl App {
                     ui.spinner();
                     return;
                 };
-                label(&mut ui, "Loại");
+                label(&mut ui, tr("Loại", "Type"));
                 ui.label(kind(&k.public_key));
                 label(&mut ui, "Public key");
                 Frame::new().fill(pal().field).stroke(Stroke::new(1.0, pal().field_border)).corner_radius(8).inner_margin(12).show(&mut ui, |ui| {
@@ -1029,24 +1069,24 @@ impl App {
                     let pk = k.public_key.clone();
                     act = Some(Box::new(move |a| {
                         a.ctx.copy_text(pk);
-                        a.toast("Đã copy", false);
+                        a.toast(tr("Đã copy", "Copied"), false);
                     }));
                 }
-                label(&mut ui, "Cài lên VPS");
-                if let Some(i) = ui::select(&mut ui, Id::unique("pushhost"), &hosts, *target, if hosts.is_empty() { "Chưa có host" } else { "Chọn host" }) {
+                label(&mut ui, tr("Cài lên VPS", "Install on VPS"));
+                if let Some(i) = ui::select(&mut ui, Id::unique("pushhost"), &hosts, *target, if hosts.is_empty() { tr("Chưa có host", "No hosts yet") } else { tr("Chọn host", "Choose host") }) {
                     *target = Some(i);
                 }
                 ui.add_space(10.0);
                 let (kn, tg) = (name.clone(), target.and_then(|i| hosts.get(i).cloned()));
                 ui.horizontal(|ui| {
-                    if button(ui, "Cài key", Kind::Primary).clicked() {
+                    if button(ui, tr("Cài key", "Install key"), Kind::Primary).clicked() {
                         act = Some(Box::new(move |a| match tg {
                             Some(t) => a.push_key(kn, t),
-                            None => a.toast("Chưa chọn host", true),
+                            None => a.toast(tr("Chưa chọn host", "No host selected"), true),
                         }));
                     }
                     let n = name.clone();
-                    if button(ui, "Xoá key", Kind::Ghost).clicked() {
+                    if button(ui, tr("Xoá key", "Delete key"), Kind::Ghost).clicked() {
                         act = Some(Box::new(move |a| a.confirm = Some(del_key(&n))));
                     }
                 });
@@ -1062,18 +1102,167 @@ impl App {
         let auth = self.vault.keys.iter().find(|k| !h.key.is_empty() && k.name == h.key).cloned();
         let Some(public) = self.vault.keys.iter().find(|k| k.name == key).map(|k| k.public_key.clone()) else { return };
         let rt = self.rt.handle().clone();
-        self.toast(format!("Đang cài key lên {host}…"), false);
+        self.toast(format!("{} {host}…", tr("Đang cài key lên", "Installing key on")), false);
         self.job(move || {
             let cmd = format!("mkdir -p ~/.ssh && chmod 700 ~/.ssh && touch ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys && (grep -qxF '{public}' ~/.ssh/authorized_keys || echo '{public}' >> ~/.ssh/authorized_keys)");
             rt.block_on(ssh::exec(&h, auth.as_ref(), &cmd))?;
             let mut v = vault::load_fresh()?;
             v.hosts.iter_mut().filter(|x| x.name == host).for_each(|x| x.key = key.clone());
             vault::save(&v)?;
-            Ok(Done::Vault(v, Some("Đã cài key, host chuyển sang đăng nhập bằng key")))
+            Ok(Done::Vault(v, Some(tr("Đã cài key, host chuyển sang đăng nhập bằng key", "Key installed, host now signs in with it"))))
         });
     }
 
+    fn toggle_ai(&mut self, i: usize) {
+        let s = &mut self.tabs[i];
+        if s.ai.take().is_some() {
+            s.focus(&self.ctx);
+        } else {
+            s.ai = Some(Agent { focus: true, ..Default::default() });
+        }
+    }
+
+    fn agent_tick(&mut self, i: usize) {
+        let s = &mut self.tabs[i];
+        if s.ai.as_ref().is_some_and(|a| a.running) {
+            let scr = s.screen();
+            s.ai.as_mut().unwrap().check(&scr);
+        }
+        let Some(a) = s.ai.as_mut().filter(|a| a.want) else { return };
+        a.want = false;
+        a.busy = true;
+        let m = a.msgs.clone();
+        let (id, v) = (s.key(), self.vault.clone());
+        self.job(move || Ok(Done::Agent(id, vault::chat(&v, &m).map_err(|e| format!("{e:#}")))));
+    }
+
+    fn ai_bar(&mut self, ui: &mut Ui, r: Rect, i: usize) {
+        let ctx = ui.ctx().clone();
+        let no_key = self.vault.openrouter_key.is_empty();
+        let s = &mut self.tabs[i];
+        let term_focus = s.focused(&ctx);
+        let Some(a) = s.ai.as_mut() else { return };
+        let inner = r.shrink2(vec2(20.0, 14.0));
+        let mut c = ui.new_child(UiBuilder::new().max_rect(inner).layout(Layout::bottom_up(Align::Min)));
+        let bg = c.painter().add(Shape::Noop);
+        let mut act = None;
+        let te = c
+            .horizontal(|ui| {
+                let (ir, _) = ui.allocate_exact_size(vec2(24.0, 40.0), Sense::hover());
+                ui.painter().text(ir.center(), Align2::CENTER_CENTER, ic::SPARKLE, filled(18.0), pal().accent_soft);
+                ui.add_space(6.0);
+                let w = ui.available_width() - 44.0;
+                let resp = ui::field_w(ui, &mut a.input, tr("Bảo AI làm gì, vd: cài docker", "Tell AI what to do, e.g. install docker"), false, w);
+                ui.add_space(4.0);
+                if ui::icon_button(ui, ic::X, 36.0).clicked() {
+                    act = Some(Ai::Close);
+                }
+                resp
+            })
+            .inner;
+        if a.busy || a.running {
+            c.add_space(10.0);
+            c.horizontal(|ui| {
+                ui.spinner();
+                ui.label(RichText::new(if a.busy { tr("AI đang nghĩ…", "Thinking…") } else { tr("Đang chạy lệnh…", "Running…") }).color(pal().text_soft));
+                if a.running && button(ui, tr("Dừng", "Stop"), Kind::Ghost).clicked() {
+                    act = Some(Ai::Stop);
+                }
+            });
+        }
+        if let Some(cmd) = &a.cmd {
+            let red = agent::danger(cmd);
+            c.add_space(10.0);
+            c.horizontal(|ui| {
+                if button(ui, &format!("{}  {}", tr("Chạy", "Run"), ic::ARROW_ELBOW_DOWN_LEFT), if red { Kind::Danger } else { Kind::Primary }).clicked() {
+                    act = Some(Ai::Run);
+                }
+                if button(ui, tr("Bỏ qua", "Skip"), Kind::Ghost).clicked() {
+                    act = Some(Ai::Skip);
+                }
+            });
+            c.add_space(8.0);
+            Frame::new().fill(pal().field).stroke(Stroke::new(1.0, if red { pal().danger } else { pal().field_border })).corner_radius(8).inner_margin(Margin::symmetric(12, 10)).show(&mut c, |ui| {
+                ui.set_width(ui.available_width());
+                ui.add(Label::new(RichText::new(cmd).font(FontId::monospace(13.0)).color(pal().text)).selectable(true).wrap());
+            });
+        }
+        if !a.note.is_empty() {
+            c.add_space(10.0);
+            c.add(Label::new(RichText::new(&a.note).font(regular(14.0)).color(if a.err { pal().danger } else { pal().text })).selectable(true).wrap());
+        }
+        let h = c.min_rect().height() + 28.0;
+        let full = Rect::from_min_max(pos2(r.left(), r.bottom() - h), r.max);
+        c.painter().set(bg, Shape::rect_filled(full, 0, pal().workspace));
+        c.painter().hline(full.x_range(), full.top() + 0.5, Stroke::new(1.0, pal().border));
+        if (h - a.h).abs() > 0.5 {
+            a.h = h;
+            ctx.request_repaint();
+        }
+        if std::mem::take(&mut a.focus) {
+            te.request_focus();
+        }
+        let (enter, esc) = ctx.input(|x| (x.key_pressed(Key::Enter), x.key_pressed(Key::Escape)));
+        let free = !term_focus && (te.has_focus() || te.lost_focus() || ctx.memory(|m| m.focused().is_none()));
+        if act.is_none() && free && enter {
+            act = if !a.input.trim().is_empty() { Some(Ai::Send) } else if a.cmd.is_some() { Some(Ai::Run) } else { None };
+        }
+        if act.is_none() && free && esc {
+            act = Some(if a.running { Ai::Stop } else { Ai::Close });
+        }
+        let idle = !a.busy && !a.running;
+        match act {
+            Some(Ai::Send) if idle => {
+                let scr = s.screen();
+                let a = s.ai.as_mut().unwrap();
+                a.focus = true;
+                if no_key {
+                    a.note = tr("Chưa có OpenRouter key, thêm trong Cài đặt", "No OpenRouter key, add one in Settings").into();
+                    a.err = true;
+                } else {
+                    let t = std::mem::take(&mut a.input);
+                    a.say(t.trim(), &scr);
+                }
+            }
+            Some(Ai::Run) if s.state() != State::Ready => self.toast(tr("Chưa kết nối", "Not connected"), true),
+            Some(Ai::Run) => {
+                let a = s.ai.as_mut().unwrap();
+                a.focus = true;
+                if let Some(l) = a.line() {
+                    s.send(l);
+                }
+            }
+            Some(Ai::Skip) => {
+                let a = s.ai.as_mut().unwrap();
+                a.cmd = None;
+                a.focus = true;
+            }
+            Some(Ai::Stop) => {
+                s.send("\x03");
+                let a = s.ai.as_mut().unwrap();
+                a.running = false;
+                a.err = false;
+                a.note = tr("Đã dừng", "Stopped").into();
+            }
+            Some(Ai::Close) => {
+                s.ai = None;
+                s.focus(&ctx);
+            }
+            _ => {}
+        }
+    }
+
     fn terminal(&mut self, ui: &mut Ui, r: Rect, i: usize) {
+        if ui.ctx().input_mut(|x| x.consume_key(Modifiers::CTRL | Modifiers::SHIFT, Key::K)) {
+            self.toggle_ai(i);
+        }
+        let r = match self.tabs[i].ai.as_ref().map(|a| a.h) {
+            Some(h) => {
+                self.ai_bar(ui, r, i);
+                Rect::from_min_max(r.min, pos2(r.right(), r.bottom() - h))
+            }
+            None => r,
+        };
         let s = &mut self.tabs[i];
         if s.state() == State::Ready
             && let Ok(t) = std::env::var("KICK_TEST_TYPE")
@@ -1085,10 +1274,10 @@ impl App {
         let state = s.state();
         let msg = match &state {
             State::Ready => return,
-            State::Connecting => format!("Đang kết nối {}…", s.name),
-            State::Lost(e, w) => format!("Mất kết nối ({e}) · nối lại sau {w}s"),
-            State::Failed(e) => format!("Không kết nối được: {e}"),
-            State::Closed => "Phiên đã kết thúc".into(),
+            State::Connecting => format!("{} {}…", tr("Đang kết nối", "Connecting to"), s.name),
+            State::Lost(e, w) => format!("{} ({e}) · {} {w}s", tr("Mất kết nối", "Connection lost"), tr("nối lại sau", "retrying in")),
+            State::Failed(e) => format!("{}: {e}", tr("Không kết nối được", "Could not connect")),
+            State::Closed => tr("Phiên đã kết thúc", "Session ended").into(),
         };
         let p = ui.painter();
         let f = medium(13.5);
@@ -1105,7 +1294,7 @@ impl App {
         p.galley(pos2(br.left() + 34.0, br.center().y - g.size().y / 2.0), g, pal().text);
         if btns > 0.0 {
             let mut c = ui.new_child(UiBuilder::new().max_rect(br.shrink(4.0)).layout(Layout::right_to_left(Align::Center)));
-            if button_w(&mut c, if matches!(state, State::Lost(..)) { "Nối lại" } else { "Thử lại" }, Kind::Primary, 100.0).clicked() {
+            if button_w(&mut c, if matches!(state, State::Lost(..)) { tr("Nối lại", "Reconnect") } else { tr("Thử lại", "Retry") }, Kind::Primary, 100.0).clicked() {
                 self.tabs[i].retry();
             }
         }
@@ -1113,7 +1302,13 @@ impl App {
 }
 
 fn del_key(name: &str) -> Confirm<Act> {
-    Confirm::new("Xoá key?", format!("Host đang dùng {name} sẽ không vào được nữa. Gõ lại tên key để xoá."), "Xoá key", Act::DelKey(name.into())).typed(name)
+    let body = format!("{} {name} {}", tr("Host đang dùng", "Hosts using"), tr("sẽ không vào được nữa. Gõ lại tên key để xoá.", "will lose access. Type the key name to delete."));
+    Confirm::new(tr("Xoá key?", "Delete key?"), body, tr("Xoá key", "Delete key"), Act::DelKey(name.into())).typed(name)
+}
+
+fn del_host(name: String) -> Confirm<Act> {
+    let body = format!("{} {name} {}", tr("Xoá", "Remove"), tr("khỏi vault trên mọi máy.", "from the vault on every device."));
+    Confirm::new(tr("Xoá host?", "Delete host?"), body, tr("Xoá", "Delete"), Act::DelHost(name))
 }
 
 fn kind(public: &str) -> String {
@@ -1123,6 +1318,9 @@ fn kind(public: &str) -> String {
 impl eframe::App for App {
     fn ui(&mut self, root: &mut Ui, _: &mut eframe::Frame) {
         self.poll();
+        for i in 0..self.tabs.len() {
+            self.agent_tick(i);
+        }
         let ctx = root.ctx().clone();
         let screen = root.max_rect();
         root.painter().rect_filled(screen, 0, pal().app_bg);

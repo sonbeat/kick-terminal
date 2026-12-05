@@ -121,16 +121,16 @@ pub fn logout() {
 }
 
 pub fn ask(v: &Vault, q: &str) -> Result<String> {
+    chat(v, &[("system".into(), "Bạn là trợ lý terminal Linux/VPS. Trả lời tiếng Việt, cực ngắn. Có lệnh thì đưa lệnh chạy được ngay trong khối ```bash```.".into()), ("user".into(), q.into())])
+}
+
+/// Hội thoại OpenRouter: [(role, content)]
+pub fn chat(v: &Vault, msgs: &[(String, String)]) -> Result<String> {
     if v.openrouter_key.is_empty() {
         bail!("chưa có OpenRouter key");
     }
-    let body = serde_json::json!({
-        "model": if v.model.is_empty() { DEFAULT_MODEL } else { &v.model },
-        "messages": [
-            {"role": "system", "content": "Bạn là trợ lý terminal Linux/VPS. Trả lời tiếng Việt, cực ngắn. Có lệnh thì đưa lệnh chạy được ngay trong khối ```bash```."},
-            {"role": "user", "content": q}
-        ]
-    });
+    let messages: Vec<_> = msgs.iter().map(|(r, c)| serde_json::json!({"role": r, "content": c})).collect();
+    let body = serde_json::json!({"model": if v.model.is_empty() { DEFAULT_MODEL } else { &v.model }, "messages": messages});
     let r: serde_json::Value = ureq::post("https://openrouter.ai/api/v1/chat/completions")
         .header("Authorization", &format!("Bearer {}", v.openrouter_key))
         .send_json(body)?
