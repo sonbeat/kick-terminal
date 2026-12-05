@@ -352,17 +352,18 @@ impl App {
         let main = self.stage == Stage::Main;
         logo(ui, pos2(col.left() + 22.0 + 11.0 * 1320.0 / 582.0, r.center().y + 2.0), 22.0, pal().text);
 
-        let tab_h = 30.0;
-        let y = r.bottom() - tab_h;
+        let tab_h = 32.0;
+        let y = r.center().y + 2.0 - tab_h / 2.0;
         let n = self.tabs.len();
         let space = r.width() - NAV_W - 140.0 - 140.0;
         let tw = if n == 0 { 180.0 } else { (space / n as f32).clamp(90.0, 200.0) };
         let mut close = None;
         let tab = |rect: Rect, active: bool, hovered: bool| {
+            let rect = rect.shrink2(vec2(0.0, 1.0));
             if active {
-                p.rect_filled(rect, CornerRadius { nw: 8, ne: 8, sw: 0, se: 0 }, pal().workspace);
+                p.rect(rect, 8, pal().hover, Stroke::new(1.0, pal().outline), StrokeKind::Inside);
             } else if hovered {
-                p.rect_filled(rect.shrink2(vec2(0.0, 3.0)), 6, pal().hover);
+                p.rect_filled(rect, 8, pal().hover.gamma_multiply(0.6));
             }
         };
         if main {
