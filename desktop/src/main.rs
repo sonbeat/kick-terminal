@@ -101,8 +101,6 @@ struct App {
     model: String,
     was_focused: bool,
     test_typed: bool,
-    selected: Option<String>,
-    page_at: Instant,
     icon: usize,
 }
 
@@ -140,8 +138,6 @@ impl App {
             model: String::new(),
             was_focused: true,
             test_typed: false,
-            selected: None,
-            page_at: Instant::now(),
             icon,
         };
         match std::env::var("KICK_TEST_DEMO").as_deref() {
@@ -159,7 +155,6 @@ impl App {
         self.vault.keys = ["sonbeat-pc", "macbook"].iter().filter_map(|n| vault::keygen(n).ok()).collect();
         self.email = Some("demo@kick.vn".into());
         self.stage = Stage::Main;
-        self.selected = Some("kick-link-api".into());
         match page {
             "keys" => self.page = Page::Keys,
             "panel" => self.open_host(self.vault.hosts.first().cloned()),
@@ -217,7 +212,6 @@ impl App {
                     self.vault = v;
                     if self.stage != Stage::Main {
                         self.stage = Stage::Main;
-                        self.page_at = Instant::now();
                     }
                     self.master.clear();
                     self.err.clear();
@@ -370,12 +364,11 @@ impl App {
             if self.active.is_some() {
                 let home = Rect::from_min_size(pos2(col.right() - 98.0, y + 3.0), vec2(88.0, tab_h - 6.0));
                 let hr = ui.interact(home, Id::unique("tab_home"), Sense::click());
-                let t = anim(&ctx, hr.id, hr.hovered());
+                let t = hot(hr.hovered());
                 p.rect_filled(home, 7, pal().hover.gamma_multiply(t));
                 p.text(home.center(), Align2::CENTER_CENTER, format!("{}  {}", ic::SQUARES_FOUR, tr("Máy chủ", "Hosts")), medium(13.0), pal().text_soft.lerp_to_gamma(pal().text, t));
                 if hr.clicked() {
                     self.active = None;
-                    self.page_at = Instant::now();
                 }
             }
             let mut x = col.right() + 6.0;
@@ -419,7 +412,6 @@ impl App {
                 if pr.clicked() {
                     self.active = None;
                     self.page = Page::Hosts;
-                    self.page_at = Instant::now();
                 }
             }
         }
@@ -427,7 +419,7 @@ impl App {
             let ar = Rect::from_min_size(pos2(r.right() - 138.0 - 76.0, y + 3.0), vec2(68.0, tab_h - 6.0));
             let resp = ui.interact(ar, Id::unique("tab_ai"), Sense::click());
             let on = self.tabs[a].ai.is_some();
-            let t = anim(&ctx, resp.id, resp.hovered());
+            let t = hot(resp.hovered());
             p.rect_filled(ar, 7, pal().hover.gamma_multiply(t));
             p.text(ar.center(), Align2::CENTER_CENTER, format!("{}  AI", ic::SPARKLE), medium(13.0), if on { pal().accent_soft } else { pal().text_soft.lerp_to_gamma(pal().text, t) });
             if resp.clicked() {
@@ -517,10 +509,10 @@ impl App {
         let items = [(Page::Hosts, ic::HARD_DRIVES, tr("Máy chủ", "Hosts")), (Page::Keys, ic::KEY, tr("Khoá SSH", "Keychain")), (Page::Ai, ic::SPARKLE, "AI"), (Page::Settings, ic::GEAR_SIX, tr("Cài đặt", "Settings"))];
         let row = |k: f32| Rect::from_min_size(pos2(r.left() + 10.0, r.top() + 24.0 + k * 44.0), vec2(r.width() - 20.0, 40.0));
         let cur = items.iter().position(|x| x.0 == self.page).unwrap_or(0);
-        let y = glide(ui.ctx(), Id::unique("nav_y"), cur as f32);
+        let y = cur as f32;
         let hover_at = ui.input(|i| i.pointer.hover_pos()).and_then(|h| (0..items.len()).find(|&k| k != cur && row(k as f32).contains(h)));
         for k in 0..items.len() {
-            let t = anim(ui.ctx(), Id::unique(("nav_h", k)), hover_at == Some(k));
+            let t = hot(hover_at == Some(k));
             p.rect_filled(row(k as f32), 8, pal().hover.gamma_multiply(t));
         }
         p.rect_filled(row(y), 8, pal().accent_bg);
@@ -536,7 +528,6 @@ impl App {
             if resp.clicked() && !on {
                 self.page = page;
                 self.panel = None;
-                self.page_at = Instant::now();
             }
         }
         if self.busy > 0 {
@@ -557,13 +548,11 @@ impl App {
             let base = Rect::from_min_size(area.min + vec2((i % n) as f32 * (cw + gap), 4.0 + (i / n) as f32 * (h + gap)), vec2(cw, h));
             let id = ui.scope_id().with(("card", name));
             let resp = ui.interact(base, id, Sense::click());
-            let sel = connect && self.selected.as_deref() == Some(name.as_str());
-            let t = anim(&ctx, id.with("hot"), resp.contains_pointer());
-            let s = anim(&ctx, id.with("sel"), sel);
+            let t = hot(resp.contains_pointer());
             let cr = base;
             let p = ui.painter();
             let fill = pal().surface;
-            p.rect(cr, 14, fill, Stroke::new(1.0, pal().border.lerp_to_gamma(pal().accent, t.max(s))), StrokeKind::Inside);
+            p.rect(cr, 14, fill, Stroke::new(1.0, pal().border.lerp_to_gamma(pal().accent, t)), StrokeKind::Inside);
             let tile = Rect::from_min_size(cr.min + vec2(16.0, 16.0), vec2(44.0, 44.0));
             p.rect_filled(tile, 12, pal().accent_bg);
             p.text(tile.center(), Align2::CENTER_CENTER, *icon, regular(22.0), pal().accent_soft);
@@ -577,7 +566,7 @@ impl App {
             p.text(pos2(tx, cr.top() + 49.0), Align2::LEFT_CENTER, fit(p, sub, &regular(12.5), tw), regular(12.5), pal().muted);
 
             // Nút hiện khi rê chuột hoặc đang chọn, che chữ bằng dải mờ
-            let k = if connect { t.max(s) } else { t };
+            let k = t;
             let cb = Rect::from_min_size(pos2(cr.right() - 90.0, cr.center().y - 16.0), vec2(76.0, 32.0));
             let er = Rect::from_center_size(pos2(if connect { cb.left() - 22.0 } else { cr.right() - 30.0 }, cr.center().y), vec2(32.0, 32.0));
             let mut hit = None;
@@ -594,7 +583,7 @@ impl App {
                 p.add(m);
                 p.rect_filled(Rect::from_min_max(pos2(left, cr.top() + 1.0), cr.right_bottom() - vec2(1.0, 1.0)), CornerRadius { ne: 13, se: 13, ..Default::default() }, c);
                 let eresp = ui.interact(er, id.with("edit"), Sense::click());
-                let eh = anim(&ctx, eresp.id, eresp.hovered());
+                let eh = hot(eresp.hovered());
                 p.rect_filled(er, 8, pal().outline.gamma_multiply(eh * k));
                 p.text(er.center(), Align2::CENTER_CENTER, ic::PENCIL_SIMPLE, regular(16.0), pal().text_soft.gamma_multiply(k));
                 if eresp.clicked() {
@@ -602,7 +591,7 @@ impl App {
                 }
                 if connect {
                     let cresp = ui.interact(cb, id.with("go"), Sense::click());
-                    let ch = anim(&ctx, cresp.id, cresp.hovered());
+                    let ch = hot(cresp.hovered());
                     p.rect(cb, 8, pal().field.lerp_to_gamma(pal().outline, ch).gamma_multiply(k), Stroke::new(1.0, pal().outline.gamma_multiply(k)), StrokeKind::Inside);
                     p.text(cb.center(), Align2::CENTER_CENTER, tr("Kết nối", "Connect"), medium(13.0), pal().text.gamma_multiply(k));
                     if cresp.clicked() {
@@ -613,14 +602,8 @@ impl App {
             if resp.contains_pointer() {
                 ctx.set_cursor_icon(CursorIcon::PointingHand);
             }
-            if hit.is_none() && resp.double_clicked() && connect {
+            if hit.is_none() && if connect { resp.double_clicked() } else { resp.clicked() } {
                 hit = Some(CardHit::Open);
-            } else if hit.is_none() && resp.clicked() {
-                if connect {
-                    self.selected = Some(name.clone());
-                } else {
-                    hit = Some(CardHit::Open);
-                }
             }
             if let Some(hh) = hit {
                 on(self, i, hh);
@@ -666,14 +649,6 @@ impl App {
             return;
         }
         let names: Vec<String> = items.iter().map(|x| x.0.clone()).collect();
-        if let Some(sel) = self.selected.clone().filter(|s| names.contains(s))
-            && self.panel.is_none()
-            && self.confirm.is_none()
-            && ui.memory(|m| m.focused().is_none())
-            && ui.input(|i| i.key_pressed(Key::Enter))
-        {
-            return self.connect(&sel);
-        }
         ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
             self.cards(ui, items, true, |app, i, hit| {
                 let name = names[i].clone();
@@ -850,7 +825,7 @@ impl App {
             let r = Rect::from_min_size(area.min + vec2((i % n) as f32 * (cw + gap), (i / n) as f32 * (ch + gap)), vec2(cw, ch));
             let resp = ui.interact(r, Id::unique(("theme", i)), Sense::click());
             let on = theme::theme() == i;
-            let hv = anim(ui.ctx(), resp.id, resp.hovered());
+            let hv = hot(resp.hovered());
             let p = ui.painter();
             p.rect(r, 12, pal().surface.lerp_to_gamma(pal().hover, hv), Stroke::new(if on { 2.0 } else { 1.0 }, if on { pal().accent } else { pal().border.lerp_to_gamma(pal().outline, hv) }), StrokeKind::Inside);
             let pv = Rect::from_min_size(r.min, vec2(cw, 64.0)).shrink(8.0);
@@ -884,7 +859,7 @@ impl App {
             for (i, &rgb) in ICON_COLORS.iter().enumerate() {
                 let (sr, resp) = ui.allocate_exact_size(vec2(36.0, 36.0), Sense::click());
                 let on = self.icon == i;
-                let hv = anim(ui.ctx(), resp.id, resp.hovered() || on);
+                let hv = hot(resp.hovered() || on);
                 let p = ui.painter();
                 p.circle_stroke(sr.center(), 17.0, Stroke::new(2.0, (if on { pal().text } else { pal().outline }).gamma_multiply(hv)));
                 p.circle(sr.center(), 12.0, hex(rgb), Stroke::new(1.0, Color32::from_white_alpha(30)));
@@ -906,10 +881,7 @@ impl App {
         });
     }
 
-    fn side_panel(&mut self, ui: &mut Ui, r: Rect, t: f32) {
-        let r = r.translate(vec2(36.0 * (1.0 - t), 0.0));
-        let mut ui = ui.new_child(UiBuilder::new().max_rect(r));
-        ui.multiply_opacity(t);
+    fn side_panel(&mut self, ui: &mut Ui, r: Rect) {
         ui.painter().add(epaint::Shadow { offset: [-6, 0], blur: 24, spread: 0, color: Color32::from_black_alpha(90) }.as_shape(r, 0));
         ui.painter().rect_filled(r, 0, pal().surface);
         ui.painter().vline(r.left() + 0.5, r.y_range(), Stroke::new(1.0, pal().border));
@@ -1369,18 +1341,15 @@ impl eframe::App for App {
             let page = Rect::from_min_max(pos2(nav.right(), body.top()), pos2(panel.map_or(body.right(), |p| p.left()), body.bottom()));
             root.painter().rect_filled(page, 0, pal().workspace);
             self.nav(root, nav);
-            let t = ease_in(&ctx, self.page_at, 0.34);
-            let mut ui = root.new_child(UiBuilder::new().max_rect(page.shrink2(vec2(28.0, 24.0)).translate(vec2(0.0, 8.0 * (1.0 - t)))).layout(Layout::top_down(Align::Min)));
-            ui.multiply_opacity(t);
+            let mut ui = root.new_child(UiBuilder::new().max_rect(page.shrink2(vec2(28.0, 24.0))).layout(Layout::top_down(Align::Min)));
             match self.page {
                 Page::Hosts => self.hosts(&mut ui),
                 Page::Keys => self.keys(&mut ui),
                 Page::Ai => self.ai(&mut ui),
                 Page::Settings => self.settings(&mut ui),
             }
-            let pt = ctx.animate_bool_with_time_and_easing(Id::unique("panel_t"), panel.is_some(), 0.34, emath::easing::cubic_out);
             if let Some(pr) = panel {
-                self.side_panel(root, pr, pt);
+                self.side_panel(root, pr);
             }
         }
         self.title_bar(root, title);
@@ -1398,17 +1367,10 @@ impl eframe::App for App {
             if left.is_zero() {
                 self.toast = None;
             } else {
-                let a = (at.elapsed().as_secs_f32() / 0.3).min(left.as_secs_f32() / 0.4).min(1.0);
-                if a < 1.0 {
-                    ctx.request_repaint();
-                } else {
-                    ctx.request_repaint_after(left.saturating_sub(Duration::from_millis(400)));
-                }
-                let a = emath::easing::cubic_out(a);
-                let mut p = ctx.layer_painter(LayerId::new(Order::Tooltip, Id::unique("toast")));
-                p.multiply_opacity(a);
+                ctx.request_repaint_after(left);
+                let p = ctx.layer_painter(LayerId::new(Order::Tooltip, Id::unique("toast")));
                 let g = p.layout(msg.clone(), medium(13.5), pal().text, 520.0);
-                let tr = Rect::from_center_size(pos2(screen.center().x, screen.bottom() - 48.0 + 14.0 * (1.0 - a)), g.size() + vec2(60.0, 24.0));
+                let tr = Rect::from_center_size(pos2(screen.center().x, screen.bottom() - 48.0), g.size() + vec2(60.0, 24.0));
                 p.add(epaint::Shadow { offset: [0, 6], blur: 20, spread: 0, color: Color32::from_black_alpha(110) }.as_shape(tr, 10));
                 p.rect(tr, 10, pal().dialog, Stroke::new(1.0, if *err { pal().danger } else { pal().outline }), StrokeKind::Inside);
                 p.text(pos2(tr.left() + 22.0, tr.center().y), Align2::CENTER_CENTER, if *err { ic::WARNING_CIRCLE } else { ic::CHECK_CIRCLE }, regular(16.0), if *err { pal().danger } else { pal().ok });

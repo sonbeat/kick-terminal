@@ -175,39 +175,9 @@ pub fn logo(ui: &Ui, center: Pos2, h: f32, color: Color32) {
     Image::new(include_image!("../../assets/kick-w.svg")).tint(color).fit_to_exact_size(r.size()).paint_at(ui, r);
 }
 
-pub const ANIM: f32 = 0.28;
-
-/// Hover/chọn: 0..1 có easing
-pub fn anim(ctx: &Context, id: Id, on: bool) -> f32 {
-    ctx.animate_bool_with_time_and_easing(id, on, ANIM, emath::easing::cubic_out)
-}
-
-/// Lò xo giảm chấn tới hạn (kiểu Framer Motion): vị trí nav, pills
-pub fn glide(ctx: &Context, id: Id, target: f32) -> f32 {
-    const K: f32 = 160.0;
-    let c = 2.0 * K.sqrt();
-    let dt = ctx.input(|i| i.stable_dt).min(1.0 / 30.0) / 4.0;
-    let (mut x, mut v): (f32, f32) = ctx.data_mut(|d| *d.get_temp_mut_or(id, (target, 0.0)));
-    for _ in 0..4 {
-        v += (K * (target - x) - c * v) * dt;
-        x += v * dt;
-    }
-    if (target - x).abs() < 0.002 && v.abs() < 0.02 {
-        (x, v) = (target, 0.0);
-    } else {
-        ctx.request_repaint();
-    }
-    ctx.data_mut(|d| d.insert_temp(id, (x, v)));
-    x
-}
-
-/// Độ 0..1 chạy dần từ lúc `since`, tự xin vẽ lại
-pub fn ease_in(ctx: &Context, since: std::time::Instant, secs: f32) -> f32 {
-    let t = (since.elapsed().as_secs_f32() / secs).min(1.0);
-    if t < 1.0 {
-        ctx.request_repaint();
-    }
-    emath::easing::cubic_out(t)
+/// Hover/chọn: 0 hoặc 1
+pub fn hot(on: bool) -> f32 {
+    on as u8 as f32
 }
 
 pub fn regular(s: f32) -> FontId {
@@ -241,17 +211,4 @@ pub fn fit(p: &Painter, text: &str, font: &FontId, max_w: f32) -> String {
         }
     }
     "…".into()
-}
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn glide_lo_xo() {
-        let ctx = super::Context::default();
-        let id = super::Id::unique("t");
-        assert_eq!(super::glide(&ctx, id, 0.0), 0.0);
-        let xs: Vec<f32> = (0..40).map(|_| super::glide(&ctx, id, 1.0)).collect();
-        assert!(xs.windows(2).all(|w| w[1] >= w[0] && w[1] <= 1.0), "{xs:?}");
-        assert!(xs[2] < 0.2 && xs[39] > 0.99, "{xs:?}");
-    }
 }

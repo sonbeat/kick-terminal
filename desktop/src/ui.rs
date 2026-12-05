@@ -17,7 +17,7 @@ pub fn button_w(ui: &mut Ui, label: &str, kind: Kind, min_w: f32) -> Response {
     let g = ui.painter().layout_no_wrap(label.into(), font.clone(), pal().text);
     let (r, resp) = ui.allocate_exact_size(vec2((g.size().x + 32.0).max(min_w), 40.0), Sense::click());
     let h = resp.hovered();
-    let t = anim(ui.ctx(), resp.id, h);
+    let t = hot(h);
     let (a, b, border, text) = match kind {
         Kind::Primary => (pal().accent, pal().accent_hover, Color32::TRANSPARENT, pal().on_accent),
         Kind::Ghost => (Color32::TRANSPARENT, pal().hover, pal().outline, pal().text),
@@ -52,7 +52,7 @@ pub fn chip(ui: &mut Ui, label: &str) -> Response {
     let font = regular(13.5);
     let g = ui.painter().layout_no_wrap(label.into(), font, pal().text);
     let (r, resp) = ui.allocate_exact_size(vec2(g.size().x + 26.0, 34.0), Sense::click());
-    let t = anim(ui.ctx(), resp.id, resp.hovered());
+    let t = hot(resp.hovered());
     ui.painter().rect(r, 17, pal().hover.gamma_multiply(t), Stroke::new(1.0, pal().outline), StrokeKind::Inside);
     ui.painter().galley(r.center() - g.size() / 2.0, g, pal().text);
     if resp.hovered() {
@@ -140,7 +140,7 @@ pub fn pills(ui: &mut Ui, options: &[&str], selected: &mut usize) -> bool {
     ui.painter().rect(r, 8, pal().field, Stroke::new(1.0, pal().field_border), StrokeKind::Inside);
     let pw = (w - 6.0) / options.len() as f32;
     let pill = |x: f32| Rect::from_min_size(pos2(r.left() + 3.0 + x * pw, r.top() + 3.0), vec2(pw, 34.0));
-    let x = glide(ui.ctx(), ui.scope_id().with("pills"), *selected as f32);
+    let x = *selected as f32;
     for (i, o) in options.iter().enumerate() {
         let resp = ui.interact(pill(i as f32), ui.scope_id().with(("pill", i, *o)), Sense::click());
         if resp.hovered() && *selected != i {
@@ -277,12 +277,11 @@ pub struct Confirm<A> {
     pub typed: Option<String>,
     pub input: String,
     pub then: A,
-    born: std::time::Instant,
 }
 
 impl<A> Confirm<A> {
     pub fn new(title: impl Into<String>, body: impl Into<String>, ok: &'static str, then: A) -> Self {
-        Confirm { title: title.into(), body: body.into(), ok, danger: true, typed: None, input: String::new(), then, born: std::time::Instant::now() }
+        Confirm { title: title.into(), body: body.into(), ok, danger: true, typed: None, input: String::new(), then }
     }
 
     pub fn typed(mut self, name: &str) -> Self {
@@ -294,9 +293,7 @@ impl<A> Confirm<A> {
     pub fn show(&mut self, ctx: &Context) -> Option<bool> {
         let screen = ctx.content_rect();
         let mut out = None;
-        let t = ease_in(ctx, self.born, 0.28);
         Area::new(Id::unique("confirm")).order(Order::Foreground).fixed_pos(screen.min).show(ctx, |ui| {
-            ui.multiply_opacity(t);
             if ui.allocate_rect(screen, Sense::click()).clicked() {
                 out = Some(false);
             }
@@ -304,7 +301,7 @@ impl<A> Confirm<A> {
             let w = 460.0;
             let body = ui.painter().layout(self.body.clone(), regular(14.0), pal().text_soft, w - 92.0);
             let extra = if self.typed.is_some() { 56.0 } else { 0.0 };
-            let m = Rect::from_center_size(screen.center() + vec2(0.0, 10.0 * (1.0 - t)), vec2(w, 144.0 + body.size().y + extra));
+            let m = Rect::from_center_size(screen.center(), vec2(w, 144.0 + body.size().y + extra));
             ui.interact(m, Id::unique("confirm_body"), Sense::click());
             let p = ui.painter();
             p.add(epaint::Shadow { offset: [0, 8], blur: 32, spread: 0, color: Color32::from_black_alpha(120) }.as_shape(m, 14));

@@ -206,7 +206,7 @@ impl Session {
             if mouse_app {
                 let btn = |b: u8, press: bool| mouse_seq(mode, b, col, row, press);
                 ui.input(|i| {
-                    for (pb, code) in [(PointerButton::Primary, 0), (PointerButton::Middle, 1), (PointerButton::Secondary, 2)] {
+                    for (pb, code) in [(PointerButton::Primary, 0), (PointerButton::Middle, 1)] {
                         if resp.hovered() && i.pointer.button_pressed(pb) {
                             self.send(btn(code, true));
                         }
@@ -232,14 +232,15 @@ impl Session {
                 } else if resp.clicked() {
                     term.selection = None;
                 }
-                if resp.secondary_clicked() {
-                    match term.selection_to_string().filter(|s| !s.is_empty()) {
-                        Some(s) => {
-                            ctx.copy_text(s);
-                            term.selection = None;
-                        }
-                        None => ctx.send_viewport_cmd(ViewportCommand::RequestPaste),
+            }
+            // Chuột phải: copy hoặc dán
+            if resp.secondary_clicked() {
+                match term.selection_to_string().filter(|s| !s.is_empty()) {
+                    Some(s) => {
+                        ctx.copy_text(s);
+                        term.selection = None;
                     }
+                    None => ctx.send_viewport_cmd(ViewportCommand::RequestPaste),
                 }
             }
         }
