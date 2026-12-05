@@ -322,12 +322,19 @@ impl App {
         } else if bar.drag_started_by(PointerButton::Primary) {
             ctx.send_viewport_cmd(ViewportCommand::StartDrag);
         }
-        logo(ui, pos2(r.left() + 30.0, r.center().y + 1.0), 12.0, pal().text);
+        // Cột trái thuộc sidebar: logo, ở màn terminal thì là nút về Hosts
+        let col = Rect::from_min_size(r.min, vec2(NAV_W, r.height()));
+        let main = self.stage == Stage::Main;
+        if main && self.active.is_none() {
+            p.rect_filled(col, 0, pal().workspace);
+            p.vline(col.right() - 0.5, col.y_range(), Stroke::new(1.0, pal().border));
+        }
+        logo(ui, pos2(col.left() + 22.0 + 9.0 * 1320.0 / 582.0, r.center().y + 2.0), 18.0, pal().text);
 
         let tab_h = 30.0;
         let y = r.bottom() - tab_h;
         let n = self.tabs.len();
-        let space = r.width() - 46.0 - 140.0 - 44.0 - 120.0;
+        let space = r.width() - NAV_W - 140.0 - 60.0;
         let tw = if n == 0 { 180.0 } else { (space / n as f32).clamp(90.0, 200.0) };
         let mut close = None;
         let tab = |rect: Rect, active: bool, hovered: bool| {
@@ -337,16 +344,19 @@ impl App {
                 p.rect_filled(rect.shrink2(vec2(0.0, 3.0)), 6, pal().hover);
             }
         };
-        if self.stage == Stage::Main {
-            let home = Rect::from_min_size(pos2(r.left() + 58.0, y), vec2(110.0, tab_h));
-            let hr = ui.interact(home, Id::unique("tab_home"), Sense::click());
-            tab(home, self.active.is_none(), hr.hovered());
-            p.text(pos2(home.left() + 14.0, home.center().y), Align2::LEFT_CENTER, format!("{}  Hosts", ic::SQUARES_FOUR), medium(13.0), if self.active.is_none() { pal().text } else { pal().text_soft });
-            if hr.clicked() && self.active.is_some() {
-                self.active = None;
-                self.page_at = Instant::now();
+        if main {
+            if self.active.is_some() {
+                let home = Rect::from_min_size(pos2(col.right() - 98.0, y + 3.0), vec2(88.0, tab_h - 6.0));
+                let hr = ui.interact(home, Id::unique("tab_home"), Sense::click());
+                let t = ctx.animate_bool_with_time(hr.id, hr.hovered(), 0.12);
+                p.rect_filled(home, 7, pal().hover.gamma_multiply(t));
+                p.text(home.center(), Align2::CENTER_CENTER, format!("{}  Hosts", ic::SQUARES_FOUR), medium(13.0), pal().text_soft.lerp_to_gamma(pal().text, t));
+                if hr.clicked() {
+                    self.active = None;
+                    self.page_at = Instant::now();
+                }
             }
-            let mut x = home.right() + 2.0;
+            let mut x = col.right() + 6.0;
             for (i, s) in self.tabs.iter().enumerate() {
                 let tr = Rect::from_min_size(pos2(x, y), vec2(tw, tab_h));
                 let resp = ui.interact(tr, Id::unique(("tab", i)), Sense::click());
@@ -378,14 +388,17 @@ impl App {
                 x = tr.right() + 2.0;
             }
             let plus = Rect::from_min_size(pos2(x + 4.0, y + 3.0), vec2(26.0, 24.0));
-            let pr = ui.interact(plus, Id::unique("tab_plus"), Sense::click());
-            if pr.hovered() {
-                p.rect_filled(plus, 6, pal().hover);
-            }
-            p.text(plus.center(), Align2::CENTER_CENTER, ic::PLUS, regular(14.0), pal().text_soft);
-            if pr.clicked() {
-                self.active = None;
-                self.page = Page::Hosts;
+            if self.active.is_some() {
+                let pr = ui.interact(plus, Id::unique("tab_plus"), Sense::click());
+                if pr.hovered() {
+                    p.rect_filled(plus, 6, pal().hover);
+                }
+                p.text(plus.center(), Align2::CENTER_CENTER, ic::PLUS, regular(14.0), pal().text_soft);
+                if pr.clicked() {
+                    self.active = None;
+                    self.page = Page::Hosts;
+                    self.page_at = Instant::now();
+                }
             }
         }
         if let Some(i) = close {
