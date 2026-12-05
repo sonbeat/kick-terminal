@@ -312,18 +312,23 @@ impl App {
         }
     }
 
-    // Hàng tab dưới thanh tiêu đề gốc
+    // Thanh tiêu đề tự vẽ: tab + nút cửa sổ
     fn title_bar(&mut self, ui: &mut Ui, r: Rect) {
         let ctx = ui.ctx().clone();
         let p = ui.painter().clone();
         let home = self.stage == Stage::Main && self.active.is_none();
-        let bg = if home { pal().workspace } else { pal().app_bg };
-        p.rect_filled(r, 0, bg);
-        caption::color(bg);
+        p.rect_filled(r, 0, if home { pal().workspace } else { pal().app_bg });
+        let bar = ui.interact(r, Id::unique("titlebar"), Sense::click_and_drag());
+        let maxed = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
+        if bar.double_clicked() {
+            ctx.send_viewport_cmd(ViewportCommand::Maximized(!maxed));
+        } else if bar.drag_started_by(PointerButton::Primary) {
+            ctx.send_viewport_cmd(ViewportCommand::StartDrag);
+        }
         // Cột trái thuộc sidebar: logo, ở màn terminal thì là nút về Hosts
         let col = Rect::from_min_size(r.min, vec2(NAV_W, r.height()));
         let main = self.stage == Stage::Main;
-        logo(ui, pos2(col.left() + 22.0 + 9.0 * 1320.0 / 582.0, r.center().y + 2.0), 18.0, pal().text);
+        logo(ui, pos2(col.left() + 22.0 + 11.0 * 1320.0 / 582.0, r.center().y + 2.0), 22.0, pal().text);
 
         let tab_h = 30.0;
         let y = r.bottom() - tab_h;
@@ -397,6 +402,25 @@ impl App {
         }
         if let Some(i) = close {
             self.close_tab(i);
+        }
+
+        let mut bx = r.right() - 46.0;
+        for (k, icon) in [ic::X, if maxed { ic::CORNERS_IN } else { ic::SQUARE }, ic::MINUS].into_iter().enumerate() {
+            let br = Rect::from_min_size(pos2(bx, r.top()), vec2(46.0, r.height()));
+            let resp = ui.interact(br, Id::unique(("win", k)), Sense::click());
+            let hov = resp.hovered() || k == 1 && caption::hovered();
+            if hov {
+                p.rect_filled(br, 0, if k == 0 { pal().danger } else { pal().hover });
+            }
+            p.text(br.center(), Align2::CENTER_CENTER, icon, regular(14.0), if hov { pal().text } else { pal().text_soft });
+            if resp.clicked() {
+                ctx.send_viewport_cmd(match k {
+                    0 => ViewportCommand::Close,
+                    1 => ViewportCommand::Maximized(!maxed),
+                    _ => ViewportCommand::Minimized(true),
+                });
+            }
+            bx -= 46.0;
         }
     }
 
