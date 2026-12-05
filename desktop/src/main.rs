@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod icon;
+mod snap;
 mod term;
 mod theme;
 mod ui;
@@ -97,6 +98,7 @@ impl App {
     fn new(cc: &eframe::CreationContext) -> Self {
         let (look, icon) = theme::prefs();
         theme::install(&cc.egui_ctx, look);
+        snap::install(cc);
         let (tx, rx) = channel();
         let logged = vault::get_secret("session").is_some();
         let mut app = App {
@@ -406,10 +408,11 @@ impl App {
         for (k, icon) in [ic::X, if maxed { ic::CORNERS_IN } else { ic::SQUARE }, ic::MINUS].into_iter().enumerate() {
             let br = Rect::from_min_size(pos2(bx, r.top()), vec2(46.0, r.height()));
             let resp = ui.interact(br, Id::unique(("win", k)), Sense::click());
-            if resp.hovered() {
+            let hov = resp.hovered() || k == 1 && snap::hovered();
+            if hov {
                 p.rect_filled(br, 0, if k == 0 { pal().danger } else { pal().hover });
             }
-            p.text(br.center(), Align2::CENTER_CENTER, icon, regular(14.0), if resp.hovered() { pal().text } else { pal().text_soft });
+            p.text(br.center(), Align2::CENTER_CENTER, icon, regular(14.0), if hov { pal().text } else { pal().text_soft });
             if resp.clicked() {
                 ctx.send_viewport_cmd(match k {
                     0 => ViewportCommand::Close,
@@ -523,16 +526,13 @@ impl App {
             let sel = connect && self.selected.as_deref() == Some(name.as_str());
             let t = anim(&ctx, id.with("hot"), resp.contains_pointer());
             let s = anim(&ctx, id.with("sel"), sel);
-            let cr = base.translate(vec2(0.0, -2.0 * t));
+            let cr = base;
             let p = ui.painter();
-            p.add(epaint::Shadow { offset: [0, 6], blur: 18, spread: 0, color: Color32::from_black_alpha((110.0 * t) as u8) }.as_shape(cr, 14));
-            let fill = pal().surface.lerp_to_gamma(pal().hover, t);
-            let border = pal().border.lerp_to_gamma(pal().outline, t).lerp_to_gamma(pal().accent, s);
-            p.rect(cr, 14, fill, Stroke::new(1.0 + 0.5 * s, border), StrokeKind::Inside);
+            let fill = pal().surface;
+            p.rect(cr, 14, fill, Stroke::new(1.0, pal().border.lerp_to_gamma(pal().accent, t.max(s))), StrokeKind::Inside);
             let tile = Rect::from_min_size(cr.min + vec2(16.0, 16.0), vec2(44.0, 44.0));
-            let k = t.max(s);
-            p.rect_filled(tile, 12, pal().accent_bg.lerp_to_gamma(pal().accent, k));
-            p.text(tile.center(), Align2::CENTER_CENTER, *icon, regular(22.0), pal().accent_soft.lerp_to_gamma(pal().on_accent, k));
+            p.rect_filled(tile, 12, pal().accent_bg);
+            p.text(tile.center(), Align2::CENTER_CENTER, *icon, regular(22.0), pal().accent_soft);
             if *live {
                 p.circle(tile.right_bottom() - vec2(3.0, 3.0), 5.5, pal().ok, Stroke::new(2.5, fill));
             }
@@ -543,12 +543,12 @@ impl App {
             p.text(pos2(tx, cr.top() + 49.0), Align2::LEFT_CENTER, fit(p, sub, &regular(12.5), tw), regular(12.5), pal().muted);
 
             // Nút hiện khi rê chuột hoặc đang chọn, che chữ bằng dải mờ
-            let k = if connect { k } else { t };
-            let er = Rect::from_center_size(pos2(cr.right() - 28.0, cr.center().y), vec2(32.0, 32.0));
-            let cb = Rect::from_min_size(pos2(er.left() - 82.0, cr.center().y - 16.0), vec2(76.0, 32.0));
+            let k = if connect { t.max(s) } else { t };
+            let cb = Rect::from_min_size(pos2(cr.right() - 90.0, cr.center().y - 16.0), vec2(76.0, 32.0));
+            let er = Rect::from_center_size(pos2(if connect { cb.left() - 22.0 } else { cr.right() - 30.0 }, cr.center().y), vec2(32.0, 32.0));
             let mut hit = None;
             if k > 0.01 {
-                let left = if connect { cb.left() } else { er.left() } - 8.0;
+                let left = er.left() - 8.0;
                 let c = fill.gamma_multiply(k);
                 let g = Rect::from_min_max(pos2(left - 28.0, cr.top() + 1.0), pos2(left, cr.bottom() - 1.0));
                 let mut m = Mesh::default();

@@ -2620,9 +2620,11 @@ dependencies = [
  "egui_extras",
  "image",
  "kick",
+ "raw-window-handle",
  "rfd",
  "russh",
  "tokio",
+ "windows-sys 0.61.2",
  "winresource",
 ]
 
