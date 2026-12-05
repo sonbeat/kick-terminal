@@ -314,7 +314,8 @@ impl App {
     fn title_bar(&mut self, ui: &mut Ui, r: Rect) {
         let ctx = ui.ctx().clone();
         let p = ui.painter().clone();
-        p.rect_filled(r, 0, pal().app_bg);
+        let home = self.stage == Stage::Main && self.active.is_none();
+        p.rect_filled(r, 0, if home { pal().workspace } else { pal().app_bg });
         let bar = ui.interact(r, Id::unique("titlebar"), Sense::click_and_drag());
         let maxed = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
         if bar.double_clicked() {
@@ -325,9 +326,6 @@ impl App {
         // Cột trái thuộc sidebar: logo, ở màn terminal thì là nút về Hosts
         let col = Rect::from_min_size(r.min, vec2(NAV_W, r.height()));
         let main = self.stage == Stage::Main;
-        if main && self.active.is_none() {
-            p.rect_filled(col, 0, pal().workspace);
-        }
         logo(ui, pos2(col.left() + 22.0 + 9.0 * 1320.0 / 582.0, r.center().y + 2.0), 18.0, pal().text);
 
         let tab_h = 30.0;
@@ -493,7 +491,7 @@ impl App {
             let ir = row(k as f32);
             let resp = ui.interact(ir, Id::unique(("nav", k)), Sense::click());
             let on = self.page == page;
-            p.text(pos2(ir.left() + 14.0, ir.center().y), Align2::LEFT_CENTER, icon, regular(17.0), if on { pal().accent_soft } else { pal().text_soft });
+            p.text(pos2(ir.left() + 14.0, ir.center().y), Align2::LEFT_CENTER, icon, filled(17.0), if on { pal().accent_soft } else { pal().text_soft });
             p.text(pos2(ir.left() + 42.0, ir.center().y), Align2::LEFT_CENTER, name, medium(14.0), if on { pal().text } else { pal().text_soft });
             if resp.hovered() {
                 ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
@@ -547,7 +545,7 @@ impl App {
             // Nút hiện khi rê chuột hoặc đang chọn, che chữ bằng dải mờ
             let k = if connect { k } else { t };
             let er = Rect::from_center_size(pos2(cr.right() - 28.0, cr.center().y), vec2(32.0, 32.0));
-            let cb = Rect::from_min_size(pos2(er.left() - 94.0, cr.center().y - 16.0), vec2(88.0, 32.0));
+            let cb = Rect::from_min_size(pos2(er.left() - 82.0, cr.center().y - 16.0), vec2(76.0, 32.0));
             let mut hit = None;
             if k > 0.01 {
                 let left = if connect { cb.left() } else { er.left() } - 8.0;
@@ -571,8 +569,8 @@ impl App {
                 if connect {
                     let cresp = ui.interact(cb, id.with("go"), Sense::click());
                     let ch = anim(&ctx, cresp.id, cresp.hovered());
-                    p.rect_filled(cb, 16, pal().accent.lerp_to_gamma(pal().accent_hover, ch).gamma_multiply(k));
-                    p.text(cb.center(), Align2::CENTER_CENTER, format!("Connect {}", ic::ARROW_RIGHT), semibold(13.0), pal().on_accent.gamma_multiply(k));
+                    p.rect(cb, 8, pal().field.lerp_to_gamma(pal().outline, ch).gamma_multiply(k), Stroke::new(1.0, pal().outline.gamma_multiply(k)), StrokeKind::Inside);
+                    p.text(cb.center(), Align2::CENTER_CENTER, "Kết nối", medium(13.0), pal().text.gamma_multiply(k));
                     if cresp.clicked() {
                         hit = Some(CardHit::Open);
                     }
@@ -594,7 +592,7 @@ impl App {
                 on(self, i, hh);
             }
             resp.context_menu(|ui| {
-                for (label, hit) in [(if connect { "Connect" } else { "Mở" }, CardHit::Open), ("Sửa", CardHit::Edit), ("Xoá", CardHit::Delete)] {
+                for (label, hit) in [(if connect { "Kết nối" } else { "Mở" }, CardHit::Open), ("Sửa", CardHit::Edit), ("Xoá", CardHit::Delete)] {
                     if ui.button(label).clicked() {
                         on(self, i, hit);
                         ui.close();
@@ -607,7 +605,7 @@ impl App {
     fn hosts(&mut self, ui: &mut Ui) {
         {
             let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), 40.0), Sense::hover());
-            let r = Rect::from_min_max(row.min, pos2(row.right() - 116.0, row.bottom()));
+            let r = Rect::from_min_max(row.min, pos2(row.right() - 108.0, row.bottom()));
             ui.painter().rect(r, 10, pal().field, Stroke::new(1.0, pal().field_border), StrokeKind::Inside);
             ui.painter().text(pos2(r.left() + 16.0, r.center().y), Align2::LEFT_CENTER, ic::MAGNIFYING_GLASS, regular(17.0), pal().muted);
             let te = TextEdit::singleline(&mut self.search).hint_text(RichText::new("Tìm host hoặc ssh user@host…").color(pal().muted)).frame(Frame::NONE).font(regular(15.0)).align(Align2::LEFT_CENTER);

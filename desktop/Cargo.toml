@@ -6,7 +6,7 @@ edition = "2024"
 [dependencies]
 kick = { path = "../cli" }
 eframe = "0.38"
-egui-phosphor = "0.15"
+egui-phosphor = { version = "0.15", features = ["regular", "fill"] }
 egui_extras = { version = "0.38", features = ["svg"] }
 alacritty_terminal = "0.26"
 russh = { version = "0.65.4", default-features = false, features = ["ring", "rsa", "flate2"] }

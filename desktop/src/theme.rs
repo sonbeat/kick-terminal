@@ -156,6 +156,7 @@ pub fn install(ctx: &Context, theme: usize) {
         }
     }
     egui_phosphor::add_to_fonts(&mut f, egui_phosphor::Variant::Regular);
+    egui_phosphor::add_font_bytes_as_family(&mut f, "phosphor-fill", egui_phosphor::Variant::Fill.font_bytes());
     let chain = |first: &str| [vec![first.to_string(), "phosphor".into()], default.clone(), extra.clone()].concat();
     for name in ["regular", "medium", "semibold", "mono-bold"] {
         let fam = if name == "regular" { FontFamily::Proportional } else { FontFamily::Name(name.into()) };
@@ -190,19 +191,23 @@ pub fn anim(ctx: &Context, id: Id, on: bool) -> f32 {
     ctx.animate_bool_with_time_and_easing(id, on, ANIM, emath::easing::cubic_out)
 }
 
-/// Trượt mượt tới `target` (vị trí nav, pills)
+/// Lò xo giảm chấn tới hạn (kiểu Framer Motion): vị trí nav, pills
 pub fn glide(ctx: &Context, id: Id, target: f32) -> f32 {
-    let now = ctx.input(|i| i.time);
-    let mut s: (f32, f32, f64) = ctx.data_mut(|d| *d.get_temp_mut_or(id, (target, target, now)));
-    let at = |s: (f32, f32, f64)| s.0 + (s.1 - s.0) * emath::easing::cubic_out((((now - s.2) as f32) / ANIM).clamp(0.0, 1.0));
-    if s.1 != target {
-        s = (at(s), target, now);
-        ctx.data_mut(|d| d.insert_temp(id, s));
+    const K: f32 = 160.0;
+    let c = 2.0 * K.sqrt();
+    let dt = ctx.input(|i| i.stable_dt).min(1.0 / 30.0) / 4.0;
+    let (mut x, mut v): (f32, f32) = ctx.data_mut(|d| *d.get_temp_mut_or(id, (target, 0.0)));
+    for _ in 0..4 {
+        v += (K * (target - x) - c * v) * dt;
+        x += v * dt;
     }
-    if now - s.2 < ANIM as f64 {
+    if (target - x).abs() < 0.002 && v.abs() < 0.02 {
+        (x, v) = (target, 0.0);
+    } else {
         ctx.request_repaint();
     }
-    at(s)
+    ctx.data_mut(|d| d.insert_temp(id, (x, v)));
+    x
 }
 
 /// Độ 0..1 chạy dần từ lúc `since`, tự xin vẽ lại
@@ -216,6 +221,10 @@ pub fn ease_in(ctx: &Context, since: std::time::Instant, secs: f32) -> f32 {
 
 pub fn regular(s: f32) -> FontId {
     FontId::proportional(s)
+}
+
+pub fn filled(s: f32) -> FontId {
+    FontId::new(s, FontFamily::Name("phosphor-fill".into()))
 }
 
 pub fn medium(s: f32) -> FontId {
@@ -241,4 +250,17 @@ pub fn fit(p: &Painter, text: &str, font: &FontId, max_w: f32) -> String {
         }
     }
     "…".into()
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn glide_lo_xo() {
+        let ctx = super::Context::default();
+        let id = super::Id::unique("t");
+        assert_eq!(super::glide(&ctx, id, 0.0), 0.0);
+        let xs: Vec<f32> = (0..40).map(|_| super::glide(&ctx, id, 1.0)).collect();
+        assert!(xs.windows(2).all(|w| w[1] >= w[0] && w[1] <= 1.0), "{xs:?}");
+        assert!(xs[2] < 0.2 && xs[39] > 0.99, "{xs:?}");
+    }
 }
