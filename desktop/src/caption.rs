@@ -45,7 +45,7 @@ mod win {
             GetClientRect(hwnd, &mut r);
             GetDpiForWindow(hwnd) as f32 / 96.0
         };
-        let (bw, th) = ((46.0 * s) as i32, (40.0 * s) as i32);
+        let (bw, th) = ((46.0 * s) as i32, (crate::TITLE_H * s) as i32);
         if unsafe { IsZoomed(hwnd) } == 0 && p.y < (5.0 * s) as i32 {
             return Some(HTTOP);
         }

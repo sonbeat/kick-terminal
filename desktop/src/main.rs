@@ -16,7 +16,7 @@ use term::{Session, State};
 use theme::*;
 use ui::{Confirm, Kind, button, button_w, field, label};
 
-const TITLE_H: f32 = 40.0;
+const TITLE_H: f32 = 48.0;
 const NAV_W: f32 = 210.0;
 const PANEL_W: f32 = 380.0;
 
@@ -405,7 +405,7 @@ impl App {
         }
 
         let mut bx = r.right() - 46.0;
-        for (k, icon) in [ic::X, if maxed { ic::CORNERS_IN } else { ic::SQUARE }, ic::MINUS].into_iter().enumerate() {
+        for (k, icon) in [ic::X, if maxed { ic::COPY_SIMPLE } else { ic::SQUARE }, ic::MINUS].into_iter().enumerate() {
             let br = Rect::from_min_size(pos2(bx, r.top()), vec2(46.0, r.height()));
             let resp = ui.interact(br, Id::unique(("win", k)), Sense::click());
             let hov = resp.hovered() || k == 1 && caption::hovered();
