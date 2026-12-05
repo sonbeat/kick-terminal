@@ -63,7 +63,8 @@ impl Agent {
     // Lệnh + dấu mốc chạy xong
     pub fn line(&mut self) -> Option<String> {
         let c = self.cmd.take()?;
-        self.step += 1;
+        // tránh khớp mốc cũ của tmux
+        self.step = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(1, |d| d.subsec_nanos() % 900_000 + 100_000);
         self.running = true;
         let c = if c.contains('\n') { format!("{{\n{c}\n}}") } else { c };
         Some(format!("\x15{c}; echo \"[kick#{}:$?]\"\r", self.step).replace('\n', "\r"))
@@ -112,7 +113,8 @@ mod tests {
         assert_eq!(exit_code("$ ls; echo \"[kick#2:$?]\"\na\n[kick#2:127]\n$", 2), Some(127));
         assert_eq!(exit_code("$ ls; echo \"[kick#2:$?]\"", 2), None);
         let mut a = Agent { cmd: Some("a\nb".into()), ..Default::default() };
-        assert_eq!(a.line().unwrap(), "\x15{\ra\rb\r}; echo \"[kick#1:$?]\"\r");
+        let l = a.line().unwrap();
+        assert_eq!(l, format!("\x15{{\ra\rb\r}}; echo \"[kick#{}:$?]\"\r", a.step));
         assert!(danger("sudo rm -rf /var/x") && !danger("ls -la"));
     }
 }
