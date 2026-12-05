@@ -33,23 +33,40 @@ enum Theme {
     static let card = Color(native: NativeColor(hex: 0x161616))
     static let muted = Color(native: NativeColor(hex: 0x232323))
     static let border = Color(native: NativeColor(hex: 0x2B2B2B))
+    static let danger = Color(native: NativeColor(hex: 0xE5484D))
     static let fgMuted = Color(native: termFg).opacity(0.55)
 }
 
 struct KickButton: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View { KickButtonLabel(configuration: configuration) }
+    var danger = false
+    var wide = true
+    func makeBody(configuration: Configuration) -> some View { KickButtonLabel(configuration: configuration, danger: danger, wide: wide) }
 }
 
 struct KickButtonLabel: View {
     let configuration: ButtonStyleConfiguration
+    let danger: Bool
+    let wide: Bool
     @Environment(\.isEnabled) private var enabled
     var body: some View {
         configuration.label
             .font(.body.weight(.medium))
-            .foregroundStyle(.black)
-            .frame(maxWidth: .infinity)
+            .foregroundStyle(danger ? Color.white : Color.black)
+            .frame(maxWidth: wide ? .infinity : nil)
+            .padding(.horizontal, 16)
             .padding(.vertical, 10)
-            .background(Theme.accent.opacity(!enabled ? 0.4 : configuration.isPressed ? 0.8 : 1), in: RoundedRectangle(cornerRadius: 8))
+            .background((danger ? Theme.danger : Theme.accent).opacity(!enabled ? 0.4 : configuration.isPressed ? 0.8 : 1), in: RoundedRectangle(cornerRadius: 8))
+    }
+}
+
+struct GhostButton: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
+            .background(Theme.muted.opacity(configuration.isPressed ? 1 : 0), in: RoundedRectangle(cornerRadius: 8))
+            .overlay(RoundedRectangle(cornerRadius: 8).stroke(Theme.border))
+            .contentShape(RoundedRectangle(cornerRadius: 8))
     }
 }
 
@@ -105,6 +122,7 @@ enum SheetKind: Identifiable {
 
 struct RootView: View {
     @EnvironmentObject var store: Store
+    @AppStorage("lang") private var lang = defaultLang
     @State private var selected: String?
     @State private var sheet: SheetKind?
     @State private var deleteServer: Server?
@@ -118,6 +136,7 @@ struct RootView: View {
                 split
             }
         }
+        .id(lang)
         .background(Theme.bg)
         .sheet(item: $sheet) { kind in
             Group {
@@ -131,20 +150,20 @@ struct RootView: View {
             .environmentObject(store)
             .preferredColorScheme(.dark)
         }
-        .confirmationDialog("Xoá VPS \(deleteServer?.name ?? "")?", isPresented: Binding(get: { deleteServer != nil }, set: { if !$0 { deleteServer = nil } }), titleVisibility: .visible) {
-            Button("Xoá", role: .destructive) {
+        .confirmationDialog(tr("Xoá máy chủ \(deleteServer?.name ?? "")?", "Delete host \(deleteServer?.name ?? "")?"), isPresented: Binding(get: { deleteServer != nil }, set: { if !$0 { deleteServer = nil } }), titleVisibility: .visible) {
+            Button(tr("Xoá", "Delete"), role: .destructive) {
                 guard let d = deleteServer else { return }
                 store.close(d.name)
                 Task { await store.edit { v in v.hosts.removeAll { $0.name == d.name } } }
             }
         }
-        .confirmationDialog("Xoá key \(deleteKey?.name ?? "")? VPS đang dùng key này sẽ không vào được.", isPresented: Binding(get: { deleteKey != nil }, set: { if !$0 { deleteKey = nil } }), titleVisibility: .visible) {
-            Button("Xoá key", role: .destructive) {
+        .confirmationDialog(tr("Xoá khoá \(deleteKey?.name ?? "")? Máy chủ đang dùng khoá này sẽ không vào được.", "Delete key \(deleteKey?.name ?? "")? Hosts using it can no longer sign in."), isPresented: Binding(get: { deleteKey != nil }, set: { if !$0 { deleteKey = nil } }), titleVisibility: .visible) {
+            Button(tr("Xoá khoá", "Delete key"), role: .destructive) {
                 guard let d = deleteKey else { return }
                 Task { await store.edit { v in v.keys.removeAll { $0.name == d.name } } }
             }
         }
-        .alert("Lỗi", isPresented: Binding(get: { store.error != nil }, set: { if !$0 { store.error = nil } })) {
+        .alert(tr("Lỗi", "Error"), isPresented: Binding(get: { store.error != nil }, set: { if !$0 { store.error = nil } })) {
             Button("OK") {}
         } message: {
             Text(store.error ?? "")
@@ -163,33 +182,33 @@ struct RootView: View {
     private var split: some View {
         NavigationSplitView {
             List(selection: $selected) {
-                Section("VPS") {
+                Section(tr("Máy chủ", "Hosts")) {
                     ForEach(store.vault.hosts) { s in
                         ServerRow(server: s, live: store.sessions[s.name] != nil)
                             .tag(s.name)
                             .listRowBackground(Theme.card)
                             .contextMenu {
-                                Button("Sửa") { sheet = .server(s) }
-                                Button("Xoá", role: .destructive) { deleteServer = s }
+                                Button(tr("Sửa", "Edit")) { sheet = .server(s) }
+                                Button(tr("Xoá", "Delete"), role: .destructive) { deleteServer = s }
                             }
                             .swipeActions {
-                                Button("Xoá", role: .destructive) { deleteServer = s }
-                                Button("Sửa") { sheet = .server(s) }
+                                Button(tr("Xoá", "Delete"), role: .destructive) { deleteServer = s }
+                                Button(tr("Sửa", "Edit")) { sheet = .server(s) }
                             }
                     }
-                    Button { sheet = .server(nil) } label: { Label("Thêm VPS", systemImage: "plus") }
+                    Button { sheet = .server(nil) } label: { Label(tr("Thêm máy chủ", "New host"), systemImage: "plus") }
                         .listRowBackground(Theme.card)
                 }
-                Section("SSH key") {
+                Section(tr("Khoá SSH", "SSH keys")) {
                     ForEach(store.vault.keys) { k in
                         Menu {
-                            Button("Copy public key") { copyText(k.publicKey); store.show("Đã copy public key") }
-                            Menu("Cài lên VPS") {
+                            Button(tr("Sao chép khoá công khai", "Copy public key")) { copyText(k.publicKey); store.show(tr("Đã sao chép khoá công khai", "Public key copied")) }
+                            Menu(tr("Cài lên máy chủ", "Install on host")) {
                                 ForEach(store.vault.hosts) { s in
                                     Button(s.name) { Task { await store.pushKey(k, to: s) } }
                                 }
                             }
-                            Button("Xoá", role: .destructive) { deleteKey = k }
+                            Button(tr("Xoá", "Delete"), role: .destructive) { deleteKey = k }
                         } label: {
                             Label(k.name, systemImage: "key.fill").foregroundStyle(.primary)
                         }
@@ -199,9 +218,9 @@ struct RootView: View {
                         #endif
                         .listRowBackground(Theme.card)
                     }
-                    Button { sheet = .newKey } label: { Label("Tạo key mới", systemImage: "plus") }
+                    Button { sheet = .newKey } label: { Label(tr("Tạo khoá mới", "New key"), systemImage: "plus") }
                         .listRowBackground(Theme.card)
-                    Button { sheet = .importKey } label: { Label("Nhập key có sẵn", systemImage: "square.and.arrow.down") }
+                    Button { sheet = .importKey } label: { Label(tr("Nhập khoá có sẵn", "Import key"), systemImage: "square.and.arrow.down") }
                         .listRowBackground(Theme.card)
                 }
             }
@@ -221,7 +240,7 @@ struct RootView: View {
             if let name = selected, let s = store.sessions[name] {
                 TerminalScreen(session: s).id(ObjectIdentifier(s))
             } else {
-                Text("Chọn VPS để vào")
+                Text(tr("Chọn máy chủ để vào", "Pick a host to connect"))
                     .foregroundStyle(Theme.fgMuted)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .background(Theme.bg)
@@ -252,9 +271,8 @@ struct ServerRow: View {
 struct TermView: UIViewRepresentable {
     let session: Session
     func makeUIView(context: Context) -> TerminalView {
-        let v = session.view
-        DispatchQueue.main.async { _ = v.becomeFirstResponder() }
-        return v
+        DispatchQueue.main.async { session.focus() }
+        return session.view
     }
     func updateUIView(_ v: TerminalView, context: Context) {}
 }
@@ -262,9 +280,8 @@ struct TermView: UIViewRepresentable {
 struct TermView: NSViewRepresentable {
     let session: Session
     func makeNSView(context: Context) -> TerminalView {
-        let v = session.view
-        DispatchQueue.main.async { v.window?.makeFirstResponder(v) }
-        return v
+        DispatchQueue.main.async { session.focus() }
+        return session.view
     }
     func updateNSView(_ v: TerminalView, context: Context) {}
 }
@@ -273,105 +290,139 @@ struct TermView: NSViewRepresentable {
 struct TerminalScreen: View {
     @ObservedObject var session: Session
     @EnvironmentObject var store: Store
-    @State private var ai = false
 
     var body: some View {
-        TermView(session: session)
-            .background(Theme.bg)
-            .overlay(alignment: .top) {
-                if session.ended || !session.status.isEmpty {
-                    HStack(spacing: 10) {
-                        Text(session.ended ? "Phiên đã kết thúc" : session.status).font(.caption).lineLimit(2)
-                        if session.ended || session.failed {
-                            Button("Nối lại") { store.open(session.server) }.font(.caption.weight(.semibold))
-                        }
+        VStack(spacing: 0) {
+            TermView(session: session)
+            AgentBar(ai: session.ai)
+        }
+        .background(Theme.bg)
+        .overlay(alignment: .top) {
+            if session.ended || !session.status.isEmpty {
+                HStack(spacing: 10) {
+                    Text(session.ended ? tr("Phiên đã kết thúc", "Session ended") : session.status).font(.caption).lineLimit(2)
+                    if session.ended || session.failed {
+                        Button(tr("Nối lại", "Reconnect")) { store.open(session.server) }.font(.caption.weight(.semibold))
                     }
-                    .padding(.horizontal, 12).padding(.vertical, 6)
-                    .background(Theme.muted, in: Capsule())
-                    .padding(8)
                 }
+                .padding(.horizontal, 12).padding(.vertical, 6)
+                .background(Theme.muted, in: Capsule())
+                .padding(8)
             }
-            .navigationTitle(session.server.name)
-            #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
-            #endif
-            .toolbar {
-                ToolbarItem {
-                    Button { ai = true } label: { Image(systemName: "sparkles") }
-                }
-                ToolbarItem {
-                    Button { store.close(session.server.name) } label: { Label("Ngắt", systemImage: "xmark.circle") }
-                }
+        }
+        .navigationTitle(session.server.name)
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        #endif
+        .toolbar {
+            ToolbarItem {
+                Button {
+                    if session.ai.open { session.ai.close() } else { session.ai.open = true }
+                } label: { Image(systemName: "sparkles") }
+                    .keyboardShortcut("k", modifiers: [.command, .shift])
             }
-            .sheet(isPresented: $ai) {
-                AIView(session: session).environmentObject(store).preferredColorScheme(.dark)
+            ToolbarItem {
+                Button { store.close(session.server.name) } label: { Label(tr("Ngắt", "Disconnect"), systemImage: "xmark.circle") }
             }
+        }
     }
 }
 
-struct AIView: View {
-    let session: Session?
-    @EnvironmentObject var store: Store
-    @Environment(\.dismiss) private var dismiss
-    @State private var q = ""
-    @State private var answer = ""
-    @State private var busy = false
-
-    private var command: String? {
-        let parts = answer.components(separatedBy: "```")
-        guard parts.count >= 3 else { return nil }
-        var c = parts[1]
-        if let nl = c.firstIndex(of: "\n") { c = String(c[c.index(after: nl)...]) }
-        let t = c.trimmingCharacters(in: .whitespacesAndNewlines)
-        return t.isEmpty ? nil : t
-    }
+struct AgentBar: View {
+    @ObservedObject var ai: Agent
+    @State private var input = ""
+    @FocusState private var focused: Bool
 
     var body: some View {
-        NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 12) {
-                    TextField("Hỏi gì cũng được, vd: xem RAM, dọn ổ cứng", text: $q, axis: .vertical)
-                        .textFieldStyle(.plain)
-                        .lineLimit(1...5)
-                        .padding(12)
-                        .background(Theme.card, in: RoundedRectangle(cornerRadius: 8))
-                        .overlay(RoundedRectangle(cornerRadius: 8).stroke(Theme.border))
-                        .onSubmit { Task { await send() } }
-                    Button(busy ? "Đang hỏi..." : "Hỏi AI") { Task { await send() } }
-                        .buttonStyle(KickButton())
-                        .disabled(q.isEmpty || busy)
-                    if !answer.isEmpty {
-                        Text(answer)
-                            .font(.callout)
-                            .textSelection(.enabled)
-                            .padding(12)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(Theme.card, in: RoundedRectangle(cornerRadius: 12))
-                            .overlay(RoundedRectangle(cornerRadius: 12).stroke(Theme.border))
-                    }
-                    if let c = command, let s = session {
-                        Button("Gõ lệnh vào terminal") { s.type(c); dismiss() }
-                            .buttonStyle(KickButton())
+        if ai.open { bar }
+    }
+
+    private var bar: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if !ai.note.isEmpty {
+                Text(ai.note)
+                    .font(.callout)
+                    .foregroundStyle(ai.err ? Theme.danger : Color.primary)
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            if let c = ai.cmd {
+                let red = Agent.danger(c)
+                Text(c)
+                    .font(.system(.callout, design: .monospaced))
+                    .textSelection(.enabled)
+                    .padding(.horizontal, 12).padding(.vertical, 10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Theme.card, in: RoundedRectangle(cornerRadius: 8))
+                    .overlay(RoundedRectangle(cornerRadius: 8).stroke(red ? Theme.danger : Theme.border))
+                HStack(spacing: 8) {
+                    Button { ai.run(); focused = true } label: { Label(tr("Chạy", "Run"), systemImage: "return") }
+                        .buttonStyle(KickButton(danger: red, wide: false))
+                    Button(tr("Bỏ qua", "Skip")) { ai.cmd = nil; focused = true }
+                        .buttonStyle(GhostButton())
+                }
+            }
+            if !ai.idle {
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text(ai.busy ? tr("AI đang nghĩ…", "Thinking…") : tr("Đang chạy lệnh…", "Running…")).foregroundStyle(Theme.fgMuted)
+                    if ai.running {
+                        Button(tr("Dừng", "Stop")) { ai.stop() }.buttonStyle(GhostButton())
                     }
                 }
-                .padding()
             }
-            .background(Theme.bg)
-            .navigationTitle("Hỏi AI")
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Đóng") { dismiss() } }
+            if ai.msgs.isEmpty && !ai.busy {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(recipes.indices, id: \.self) { i in
+                            Button { ai.say(recipe(i)); focused = true } label: {
+                                Label(recipes[i].name, systemImage: "arrow.down.to.line")
+                                    .font(.callout)
+                                    .padding(.horizontal, 14)
+                                    .frame(height: 34)
+                                    .background(Theme.card, in: Capsule())
+                                    .overlay(Capsule().stroke(Theme.border))
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+            }
+            HStack(spacing: 8) {
+                Image(systemName: "sparkles").foregroundStyle(Theme.accent)
+                TextField(tr("Bảo AI làm gì, vd: cài docker", "Tell AI what to do, e.g. install docker"), text: $input)
+                    .textFieldStyle(.plain)
+                    .plain()
+                    .focused($focused)
+                    .onSubmit(submit)
+                    .padding(.horizontal, 12).padding(.vertical, 10)
+                    .background(Theme.card, in: RoundedRectangle(cornerRadius: 8))
+                    .overlay(RoundedRectangle(cornerRadius: 8).stroke(Theme.border))
+                Button { ai.close() } label: { Image(systemName: "xmark").frame(width: 36, height: 36) }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(Theme.fgMuted)
             }
         }
+        .padding(.horizontal, 16).padding(.vertical, 12)
+        .background(Theme.bg)
+        .overlay(alignment: .top) { Rectangle().fill(Theme.border).frame(height: 1) }
+        .onAppear { focused = true }
         #if os(macOS)
-        .frame(minWidth: 480, minHeight: 420)
+        .onExitCommand { if ai.running { ai.stop() } else { ai.close() } }
         #endif
     }
 
-    private func send() async {
-        guard !q.isEmpty, !busy else { return }
-        busy = true
-        defer { busy = false }
-        do { answer = try await store.ask(q) } catch { answer = error.localizedDescription }
+    private func submit() {
+        let t = input.trimmed
+        if !t.isEmpty {
+            if ai.idle {
+                input = ""
+                ai.say(t)
+            }
+        } else if ai.cmd != nil {
+            ai.run()
+        }
+        focused = true
     }
 }
 
@@ -390,29 +441,29 @@ struct ServerForm: View {
         NavigationStack {
             Form {
                 Section {
-                    TextField("Tên, vd: vps-sg", text: $s.name).plain()
-                    TextField("IP hoặc domain", text: $s.host).plain()
-                    TextField("Port", value: $s.port, format: .number.grouping(.never))
-                    TextField("User", text: $s.user).plain()
+                    TextField(tr("Tên, vd: vps-sg", "Name, e.g. vps-sg"), text: $s.name).plain()
+                    TextField(tr("IP hoặc domain", "IP or domain"), text: $s.host).plain()
+                    TextField(tr("Cổng", "Port"), value: $s.port, format: .number.grouping(.never))
+                    TextField(tr("Người dùng", "User"), text: $s.user).plain()
                 }
-                Section("Đăng nhập") {
-                    Picker("Bằng", selection: $s.key) {
-                        Text("Mật khẩu").tag("")
-                        ForEach(store.vault.keys) { k in Text("Key \(k.name)").tag(k.name) }
+                Section(tr("Đăng nhập", "Sign in")) {
+                    Picker(tr("Bằng", "With"), selection: $s.key) {
+                        Text(tr("Mật khẩu", "Password")).tag("")
+                        ForEach(store.vault.keys) { k in Text(tr("Khoá \(k.name)", "Key \(k.name)")).tag(k.name) }
                     }
-                    if s.key.isEmpty { SecureField("Mật khẩu", text: $s.password) }
+                    if s.key.isEmpty { SecureField(tr("Mật khẩu", "Password"), text: $s.password) }
                 }
                 Section {
-                    Toggle("Giữ phiên bằng tmux", isOn: $s.tmux)
+                    Toggle(tr("Giữ phiên bằng tmux", "Keep session with tmux"), isOn: $s.tmux)
                 }
             }
             .formStyle(.grouped)
             .kickBackground()
-            .navigationTitle(original == nil ? "Thêm VPS" : "Sửa VPS")
+            .navigationTitle(original == nil ? tr("Thêm máy chủ", "New host") : tr("Sửa máy chủ", "Edit host"))
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Huỷ") { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) { Button(tr("Huỷ", "Cancel")) { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Lưu") { Task { if await store.saveServer(s, replacing: original?.name) { dismiss() } } }
+                    Button(tr("Lưu", "Save")) { Task { if await store.saveServer(s, replacing: original?.name) { dismiss() } } }
                         .disabled(s.name.isEmpty || s.host.isEmpty || s.user.isEmpty)
                 }
             }
@@ -433,9 +484,9 @@ struct KeyForm: View {
     var body: some View {
         NavigationStack {
             Form {
-                TextField("Tên key, vd: kick-main", text: $name).plain()
+                TextField(tr("Tên khoá, vd: kick-main", "Key name, e.g. kick-main"), text: $name).plain()
                 if importing {
-                    Section("Private key OpenSSH (ed25519)") {
+                    Section(tr("Khoá riêng OpenSSH (ed25519)", "OpenSSH private key (ed25519)")) {
                         TextEditor(text: $pem)
                             .font(.system(.caption, design: .monospaced))
                             .frame(minHeight: 160)
@@ -445,11 +496,11 @@ struct KeyForm: View {
             }
             .formStyle(.grouped)
             .kickBackground()
-            .navigationTitle(importing ? "Nhập key" : "Tạo key ed25519")
+            .navigationTitle(importing ? tr("Nhập khoá", "Import key") : tr("Tạo khoá ed25519", "New ed25519 key"))
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Huỷ") { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) { Button(tr("Huỷ", "Cancel")) { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button(importing ? "Lưu" : "Tạo") { Task { if await store.addKey(name, pem: importing ? pem : nil) { dismiss() } } }
+                    Button(importing ? tr("Lưu", "Save") : tr("Tạo", "Create")) { Task { if await store.addKey(name, pem: importing ? pem : nil) { dismiss() } } }
                         .disabled(name.isEmpty || (importing && pem.isEmpty))
                 }
             }
@@ -468,20 +519,20 @@ struct LoginView: View {
         VStack(spacing: 14) {
             Text("KICK").font(.largeTitle.weight(.heavy)).padding(.bottom, 12)
             if !store.needsMaster {
-                Button("Đăng nhập bằng Google") { store.login() }.buttonStyle(KickButton())
+                Button(tr("Đăng nhập bằng Google", "Sign in with Google")) { store.login() }.buttonStyle(KickButton())
             } else {
                 Text(store.email).foregroundStyle(Theme.fgMuted)
-                Text("Vault cũ: nhập master password một lần").foregroundStyle(Theme.fgMuted)
+                Text(tr("Vault cũ: nhập master password một lần", "Old vault: enter the master password once")).foregroundStyle(Theme.fgMuted)
                 SecureField("Master password", text: $master)
                     .textFieldStyle(.plain)
                     .padding(12)
                     .background(Theme.card, in: RoundedRectangle(cornerRadius: 8))
                     .overlay(RoundedRectangle(cornerRadius: 8).stroke(Theme.border))
                     .onSubmit { Task { await store.unlock(master) } }
-                Button("Mở vault") { Task { await store.unlock(master) } }
+                Button(tr("Mở vault", "Unlock vault")) { Task { await store.unlock(master) } }
                     .buttonStyle(KickButton())
                     .disabled(master.isEmpty || store.busy)
-                Button("Đổi tài khoản") { store.logout() }
+                Button(tr("Đổi tài khoản", "Switch account")) { store.logout() }
                     .buttonStyle(.plain)
                     .foregroundStyle(Theme.fgMuted)
                     .padding(.top, 4)
@@ -497,6 +548,7 @@ struct LoginView: View {
 struct AccountView: View {
     @EnvironmentObject var store: Store
     @Environment(\.dismiss) private var dismiss
+    @AppStorage("lang") private var lang = defaultLang
     @State private var confirm = false
     @State private var aiKey = ""
     @State private var model = ""
@@ -504,26 +556,34 @@ struct AccountView: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section("Tài khoản") { Text(store.email) }
+                Section(tr("Tài khoản", "Account")) { Text(store.email) }
+                Section(tr("Ngôn ngữ", "Language")) {
+                    Picker(tr("Ngôn ngữ", "Language"), selection: $lang) {
+                        Text("Tiếng Việt").tag("vi")
+                        Text("English").tag("en")
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                }
                 Section("AI (OpenRouter)") {
-                    SecureField(store.vault.openrouterKey.isEmpty ? "OpenRouter key" : "OpenRouter key (trống = giữ nguyên)", text: $aiKey)
+                    SecureField(store.vault.openrouterKey.isEmpty ? "OpenRouter key" : tr("OpenRouter key (trống = giữ nguyên)", "OpenRouter key (empty = keep)"), text: $aiKey)
                     TextField("Model", text: $model).plain()
-                    Button("Lưu") { Task { if await store.saveAI(key: aiKey, model: model) { aiKey = "" } } }
+                    Button(tr("Lưu", "Save")) { Task { if await store.saveAI(key: aiKey, model: model) { aiKey = "" } } }
                         .disabled(aiKey.isEmpty && model == store.vault.model)
                 }
                 Section {
-                    Button("Đăng xuất", role: .destructive) { confirm = true }
+                    Button(tr("Đăng xuất", "Sign out"), role: .destructive) { confirm = true }
                 }
             }
             .formStyle(.grouped)
             .kickBackground()
-            .navigationTitle("Cài đặt")
+            .navigationTitle(tr("Cài đặt", "Settings"))
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Đóng") { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) { Button(tr("Đóng", "Close")) { dismiss() } }
             }
             .onAppear { model = store.vault.model.isEmpty ? defaultModel : store.vault.model }
-            .confirmationDialog("Đăng xuất khỏi máy này?", isPresented: $confirm, titleVisibility: .visible) {
-                Button("Đăng xuất", role: .destructive) {
+            .confirmationDialog(tr("Đăng xuất khỏi máy này?", "Sign out on this device?"), isPresented: $confirm, titleVisibility: .visible) {
+                Button(tr("Đăng xuất", "Sign out"), role: .destructive) {
                     store.logout()
                     dismiss()
                 }

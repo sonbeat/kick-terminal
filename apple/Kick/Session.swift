@@ -58,8 +58,9 @@ final class Session: ObservableObject {
     let server: Server
     let key: VaultKey?
     let view: TerminalView
+    let ai = Agent()
     private let bridge = TermBridge()
-    @Published var status = "Đang kết nối..."
+    @Published var status = tr("Đang kết nối...", "Connecting...")
     @Published var ended = false
     @Published var failed = false
     private var client: SSHClient?
@@ -82,7 +83,21 @@ final class Session: ObservableObject {
             guard let w = self?.writer else { return }
             Task { try? await w.changeSize(cols: c, rows: r, pixelWidth: 0, pixelHeight: 0) }
         }
+        ai.session = self
         Task { await loop() }
+    }
+
+    func screen() -> String {
+        let t = view.getTerminal()
+        return (0..<t.rows).map { t.getLine(row: $0)?.translateToString(trimRight: true) ?? "" }.joined(separator: "\n").trimmed
+    }
+
+    func focus() {
+        #if os(iOS)
+        _ = view.becomeFirstResponder()
+        #else
+        view.window?.makeFirstResponder(view)
+        #endif
     }
 
     func write(_ bytes: [UInt8]) {
@@ -122,7 +137,7 @@ final class Session: ObservableObject {
                 }
             }
             if userClosed { break }
-            status = "Mất kết nối, đang nối lại..."
+            status = tr("Mất kết nối, đang nối lại...", "Connection lost, reconnecting...")
             for _ in 0..<(wait * 4) where !nudge && !userClosed {
                 try? await Task.sleep(nanoseconds: 250_000_000)
             }
@@ -134,7 +149,7 @@ final class Session: ObservableObject {
     }
 
     private func runOnce() async throws {
-        status = "Đang kết nối..."
+        status = tr("Đang kết nối...", "Connecting...")
         let c = try await connectSSH(server, key)
         client = c
         connectedOnce = true
@@ -156,7 +171,10 @@ final class Session: ObservableObject {
                 switch chunk {
                 case .stdout(let b), .stderr(let b):
                     let bytes = [UInt8](b.readableBytesView)
-                    await MainActor.run { self.view.feed(byteArray: bytes[...]) }
+                    await MainActor.run {
+                        self.view.feed(byteArray: bytes[...])
+                        if self.ai.running { self.ai.check(self.screen()) }
+                    }
                 default:
                     break
                 }

@@ -9,7 +9,6 @@ import AppKit
 
 let apiBase = "https://terminal.kick.vn"
 let defaultModel = "anthropic/claude-sonnet-5.5"
-let aiPrompt = "Bạn là trợ lý terminal Linux/VPS. Trả lời tiếng Việt, cực ngắn. Có lệnh thì đưa lệnh chạy được ngay trong khối ```bash```."
 
 @MainActor
 final class Store: ObservableObject {
@@ -37,7 +36,7 @@ final class Store: ObservableObject {
     }
 
     func login() {
-        let url = URL(string: "\(apiBase)/api/v1/auth/google?redirect=kickterm://auth")!
+        let url = URL(string: "\(apiBase)/api/v1/auth/google?redirect=kickterm://auth" + (isEn ? "%3Flang%3Den" : ""))!
         let s = ASWebAuthenticationSession(url: url, callbackURLScheme: "kickterm") { [weak self] cb, err in
             Task { @MainActor in self?.finishLogin(cb, err) }
         }
@@ -59,7 +58,7 @@ final class Store: ObservableObject {
             return
         }
         guard let token = value("token"), let mail = value("email") else {
-            error = "Không nhận được token đăng nhập"
+            error = tr("Không nhận được token đăng nhập", "No sign-in token received")
             return
         }
         Keychain.set("session", token)
@@ -86,7 +85,7 @@ final class Store: ObservableObject {
         if let k = Keychain.get("vkey") { return k }
         let (code, d) = try await api("GET", "/vault/key")
         guard code == 200, let k = (try? JSONSerialization.jsonObject(with: d) as? [String: Any])?["key"] as? String else {
-            throw KickError("Server không cấp khoá vault (\(code))")
+            throw KickError(tr("Server không cấp khoá vault", "Server did not issue a vault key") + " (\(code))")
         }
         Keychain.set("vkey", k)
         return k
@@ -148,7 +147,7 @@ final class Store: ObservableObject {
             }
         } catch {
             if strict { throw error }
-            toast = "Offline, đang dùng bản lưu trên máy"
+            toast = tr("Offline, đang dùng bản lưu trên máy", "Offline, using the local copy")
             text = try? String(contentsOf: cache, encoding: .utf8)
         }
         guard let t = text else { return Vault() }
@@ -156,7 +155,7 @@ final class Store: ObservableObject {
         guard let m = Keychain.get("master") else {
             needsMaster = true
             needsSetup = true
-            throw KickError("Vault cũ khoá bằng master password, nhập một lần để chuyển")
+            throw KickError(tr("Vault cũ khoá bằng master password, nhập một lần để chuyển", "Old vault is locked with a master password, enter it once to migrate"))
         }
         let v = try await Task.detached { try Crypto.open(t, m) }.value
         migrate = true
@@ -164,42 +163,43 @@ final class Store: ObservableObject {
     }
 
     private func api(_ method: String, _ path: String, _ body: Data? = nil) async throws -> (Int, Data) {
-        guard let token = Keychain.get("session") else { throw KickError("Chưa đăng nhập") }
+        guard let token = Keychain.get("session") else { throw KickError(tr("Chưa đăng nhập", "Not signed in")) }
         var r = URLRequest(url: URL(string: apiBase + "/api/v1" + path)!, timeoutInterval: 120)
         r.httpMethod = method
         r.httpBody = body
         r.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         r.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        r.setValue(isEn ? "en" : "vi", forHTTPHeaderField: "Accept-Language")
         let (d, res) = try await URLSession.shared.data(for: r)
         let code = (res as? HTTPURLResponse)?.statusCode ?? 0
         if code == 401 {
             Keychain.delete("session")
             email = ""
             needsSetup = true
-            throw KickError("Phiên đăng nhập hết hạn, đăng nhập lại")
+            throw KickError(tr("Phiên đăng nhập hết hạn, đăng nhập lại", "Session expired, sign in again"))
         }
         guard code == 200 || code == 404 else {
             let msg = (try? JSONSerialization.jsonObject(with: d) as? [String: Any])?["error"] as? String
-            throw KickError(msg ?? "Server lỗi \(code)")
+            throw KickError(msg ?? tr("Server lỗi", "Server error") + " \(code)")
         }
         return (code, d)
     }
 
-    func ask(_ q: String) async throws -> String {
-        guard !vault.openrouterKey.isEmpty else { throw KickError("Chưa có OpenRouter key, vào Cài đặt để nhập") }
+    func chat(_ msgs: [[String: String]]) async throws -> String {
+        guard !vault.openrouterKey.isEmpty else { throw KickError(tr("Chưa có OpenRouter key, thêm trong Cài đặt", "No OpenRouter key, add one in Settings")) }
         var r = URLRequest(url: URL(string: "https://openrouter.ai/api/v1/chat/completions")!, timeoutInterval: 120)
         r.httpMethod = "POST"
         r.setValue("Bearer \(vault.openrouterKey)", forHTTPHeaderField: "Authorization")
         r.setValue("application/json", forHTTPHeaderField: "Content-Type")
         let body: [String: Any] = [
             "model": vault.model.isEmpty ? defaultModel : vault.model,
-            "messages": [["role": "system", "content": aiPrompt], ["role": "user", "content": q]],
+            "messages": msgs,
         ]
         r.httpBody = try JSONSerialization.data(withJSONObject: body)
         let (d, _) = try await URLSession.shared.data(for: r)
         let j = try? JSONSerialization.jsonObject(with: d) as? [String: Any]
         guard let text = ((j?["choices"] as? [[String: Any]])?.first?["message"] as? [String: Any])?["content"] as? String else {
-            throw KickError("AI lỗi: " + String(decoding: d.prefix(300), as: UTF8.self))
+            throw KickError(tr("AI lỗi: ", "AI error: ") + String(decoding: d.prefix(300), as: UTF8.self))
         }
         return text
     }
@@ -209,7 +209,7 @@ final class Store: ObservableObject {
             if !key.isEmpty { v.openrouterKey = key }
             v.model = model.isEmpty ? defaultModel : model
         }
-        if ok { show("Đã lưu") }
+        if ok { show(tr("Đã lưu", "Saved")) }
         return ok
     }
 
@@ -232,7 +232,7 @@ final class Store: ObservableObject {
         }
         if ok {
             copyText(k.publicKey)
-            show("Đã lưu key, public key đã copy")
+            show(tr("Đã lưu khoá, đã sao chép khoá công khai", "Key saved, public key copied"))
         }
         return ok
     }
@@ -247,7 +247,7 @@ final class Store: ObservableObject {
             try? await c.close()
             if await edit({ v in
                 if let i = v.hosts.firstIndex(where: { $0.name == s.name }) { v.hosts[i].key = k.name }
-            }) { show("\(s.name) giờ đăng nhập bằng key \(k.name)") }
+            }) { show(tr("\(s.name) giờ đăng nhập bằng khoá \(k.name)", "\(s.name) now signs in with key \(k.name)")) }
         } catch {
             self.error = error.localizedDescription
         }
@@ -263,7 +263,9 @@ final class Store: ObservableObject {
 
     func open(_ s: Server) {
         if let x = sessions[s.name], !x.ended, !x.failed { return }
-        sessions[s.name] = Session(server: s, key: vault.keys.first { $0.name == s.key })
+        let x = Session(server: s, key: vault.keys.first { $0.name == s.key })
+        x.ai.store = self
+        sessions[s.name] = x
     }
 
     func close(_ name: String) {

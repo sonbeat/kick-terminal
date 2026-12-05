@@ -3,6 +3,10 @@ import CryptoKit
 import CommonCrypto
 import Security
 
+let defaultLang = Locale.preferredLanguages.first?.hasPrefix("vi") == false ? "en" : "vi"
+var isEn: Bool { (UserDefaults.standard.string(forKey: "lang") ?? defaultLang) == "en" }
+func tr(_ vi: String, _ en: String) -> String { isEn ? en : vi }
+
 struct KickError: LocalizedError {
     let msg: String
     init(_ m: String) { msg = m }
@@ -57,10 +61,10 @@ enum Crypto {
 
     static func open(_ text: String, _ pass: String) throws -> Vault {
         let e = try JSONDecoder().decode(Envelope.self, from: Data(text.utf8))
-        guard let salt = Data(base64Encoded: e.salt), let data = Data(base64Encoded: e.data) else { throw KickError("Vault hỏng") }
+        guard let salt = Data(base64Encoded: e.salt), let data = Data(base64Encoded: e.data) else { throw KickError(tr("Vault hỏng", "Vault is corrupted")) }
         let plain: Data
         do { plain = try AES.GCM.open(AES.GCM.SealedBox(combined: data), using: derive(pass, salt, e.iter)) }
-        catch { throw KickError("Sai khoá vault") }
+        catch { throw KickError(tr("Sai khoá vault", "Wrong vault key")) }
         return try JSONDecoder().decode(Vault.self, from: plain)
     }
 }
@@ -95,7 +99,7 @@ enum KeyFormat {
         var b: [UInt8]
         var i = 0
         mutating func take(_ n: Int) throws -> [UInt8] {
-            guard n >= 0, i + n <= b.count else { throw KickError("Key lỗi") }
+            guard n >= 0, i + n <= b.count else { throw KickError(tr("Khoá lỗi", "Invalid key")) }
             defer { i += n }
             return Array(b[i..<i + n])
         }
@@ -108,17 +112,17 @@ enum KeyFormat {
             .map { $0.trimmingCharacters(in: .whitespaces) }
             .filter { !$0.isEmpty && !$0.hasPrefix("-----") }
             .joined()
-        guard let d = Data(base64Encoded: b64) else { throw KickError("Key không phải định dạng OpenSSH") }
+        guard let d = Data(base64Encoded: b64) else { throw KickError(tr("Khoá không phải định dạng OpenSSH", "Key is not in OpenSSH format")) }
         var r = Reader(b: [UInt8](d))
-        guard try r.take(15) == Array("openssh-key-v1\0".utf8) else { throw KickError("Key không phải định dạng OpenSSH") }
-        guard try r.string() == Array("none".utf8) else { throw KickError("Key có passphrase, bỏ passphrase rồi nhập lại") }
+        guard try r.take(15) == Array("openssh-key-v1\0".utf8) else { throw KickError(tr("Khoá không phải định dạng OpenSSH", "Key is not in OpenSSH format")) }
+        guard try r.string() == Array("none".utf8) else { throw KickError(tr("Khoá có passphrase, bỏ passphrase rồi nhập lại", "Key has a passphrase, remove it and import again")) }
         _ = try r.string(); _ = try r.string(); _ = try r.u32(); _ = try r.string()
         var p = Reader(b: try r.string())
         _ = try p.u32(); _ = try p.u32()
-        guard try p.string() == Array("ssh-ed25519".utf8) else { throw KickError("App chỉ dùng key ed25519 (key RSA dùng kick CLI)") }
+        guard try p.string() == Array("ssh-ed25519".utf8) else { throw KickError(tr("App chỉ dùng khoá ed25519 (khoá RSA dùng kick CLI)", "The app only uses ed25519 keys (use kick CLI for RSA)")) }
         _ = try p.string()
         let priv = try p.string()
-        guard priv.count == 64 else { throw KickError("Key lỗi") }
+        guard priv.count == 64 else { throw KickError(tr("Khoá lỗi", "Invalid key")) }
         return try Curve25519.Signing.PrivateKey(rawRepresentation: priv[0..<32])
     }
 
