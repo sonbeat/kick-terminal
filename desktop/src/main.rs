@@ -260,7 +260,7 @@ impl App {
             "" => None,
             kn => match self.vault.keys.iter().find(|k| k.name == kn) {
                 Some(k) => Some(k.clone()),
-                None => return self.toast(format!("{} {kn}", tr("Không có key", "Missing key")), true),
+                None => return self.toast(format!("{} {kn}", tr("Không có khoá", "Missing key")), true),
             },
         };
         self.next_id += 1;
@@ -317,11 +317,11 @@ impl App {
         match a {
             Act::DelHost(n) => {
                 self.panel = None;
-                self.edit(tr("Đã xoá host", "Host deleted"), move |v| Ok(v.hosts.retain(|h| h.name != n)));
+                self.edit(tr("Đã xoá máy chủ", "Host deleted"), move |v| Ok(v.hosts.retain(|h| h.name != n)));
             }
             Act::DelKey(n) => {
                 self.panel = None;
-                self.edit(tr("Đã xoá key", "Key deleted"), move |v| Ok(v.keys.retain(|k| k.name != n)));
+                self.edit(tr("Đã xoá khoá", "Key deleted"), move |v| Ok(v.keys.retain(|k| k.name != n)));
             }
             Act::Logout => {
                 vault::logout();
@@ -371,7 +371,7 @@ impl App {
                 let hr = ui.interact(home, Id::unique("tab_home"), Sense::click());
                 let t = anim(&ctx, hr.id, hr.hovered());
                 p.rect_filled(home, 7, pal().hover.gamma_multiply(t));
-                p.text(home.center(), Align2::CENTER_CENTER, format!("{}  Hosts", ic::SQUARES_FOUR), medium(13.0), pal().text_soft.lerp_to_gamma(pal().text, t));
+                p.text(home.center(), Align2::CENTER_CENTER, format!("{}  {}", ic::SQUARES_FOUR, tr("Máy chủ", "Hosts")), medium(13.0), pal().text_soft.lerp_to_gamma(pal().text, t));
                 if hr.clicked() {
                     self.active = None;
                     self.page_at = Instant::now();
@@ -513,7 +513,7 @@ impl App {
     fn nav(&mut self, ui: &mut Ui, r: Rect) {
         let p = ui.painter().clone();
         p.rect_filled(r, 0, pal().workspace);
-        let items = [(Page::Hosts, ic::HARD_DRIVES, "Hosts"), (Page::Keys, ic::KEY, "Keychain"), (Page::Ai, ic::SPARKLE, "AI"), (Page::Settings, ic::GEAR_SIX, tr("Cài đặt", "Settings"))];
+        let items = [(Page::Hosts, ic::HARD_DRIVES, tr("Máy chủ", "Hosts")), (Page::Keys, ic::KEY, tr("Khoá SSH", "Keychain")), (Page::Ai, ic::SPARKLE, "AI"), (Page::Settings, ic::GEAR_SIX, tr("Cài đặt", "Settings"))];
         let row = |k: f32| Rect::from_min_size(pos2(r.left() + 10.0, r.top() + 24.0 + k * 44.0), vec2(r.width() - 20.0, 40.0));
         let cur = items.iter().position(|x| x.0 == self.page).unwrap_or(0);
         let y = glide(ui.ctx(), Id::unique("nav_y"), cur as f32);
@@ -641,27 +641,27 @@ impl App {
             let r = Rect::from_min_max(row.min, pos2(row.right() - 108.0, row.bottom()));
             ui.painter().rect(r, 10, pal().field, Stroke::new(1.0, pal().field_border), StrokeKind::Inside);
             ui.painter().text(pos2(r.left() + 16.0, r.center().y), Align2::LEFT_CENTER, ic::MAGNIFYING_GLASS, regular(17.0), pal().muted);
-            let te = TextEdit::singleline(&mut self.search).hint_text(RichText::new(tr("Tìm host hoặc ssh user@host…", "Search hosts or ssh user@host…")).color(pal().muted)).frame(Frame::NONE).font(regular(15.0)).align(Align2::LEFT_CENTER);
+            let te = TextEdit::singleline(&mut self.search).hint_text(RichText::new(tr("Tìm máy chủ hoặc ssh user@host…", "Search hosts or ssh user@host…")).color(pal().muted)).frame(Frame::NONE).font(regular(15.0)).align(Align2::LEFT_CENTER);
             let resp = ui.put(Rect::from_min_max(r.min + vec2(42.0, 0.0), r.max - vec2(12.0, 0.0)), te);
             let br = Rect::from_min_max(pos2(row.right() - 100.0, row.top()), row.max);
             let b = ui.interact(br, Id::unique("quick_connect"), Sense::click());
             ui.painter().rect_filled(br, 10, if b.hovered() { pal().accent_hover } else { pal().accent });
-            ui.painter().text(br.center(), Align2::CENTER_CENTER, "Connect", regular(14.0), pal().on_accent);
+            ui.painter().text(br.center(), Align2::CENTER_CENTER, tr("Kết nối", "Connect"), regular(14.0), pal().on_accent);
             if b.clicked() || resp.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
                 self.quick();
             }
         }
         ui.add_space(16.0);
-        if button(ui, &format!("{}  New host", ic::PLUS), Kind::Ghost).clicked() {
+        if button(ui, &format!("{}  {}", ic::PLUS, tr("Thêm máy chủ", "New host")), Kind::Ghost).clicked() {
             self.open_host(None);
         }
         ui.add_space(22.0);
-        ui.label(RichText::new("Hosts").font(semibold(15.0)));
+        ui.label(RichText::new(tr("Máy chủ", "Hosts")).font(semibold(15.0)));
         ui.add_space(10.0);
         let live = |n: &str| self.tabs.iter().any(|s| s.name == n && s.state() == State::Ready);
         let items: Vec<_> = self.filtered().iter().map(|h| (h.name.clone(), format!("{}@{}{}", h.user, h.host, if h.port == 22 { String::new() } else { format!(":{}", h.port) }), ic::HARD_DRIVES, live(&h.name))).collect();
         if items.is_empty() {
-            ui.label(RichText::new(if self.vault.hosts.is_empty() { tr("Chưa có host", "No hosts yet") } else { tr("Không tìm thấy", "No results") }).color(pal().muted));
+            ui.label(RichText::new(if self.vault.hosts.is_empty() { tr("Chưa có máy chủ", "No hosts yet") } else { tr("Không tìm thấy", "No results") }).color(pal().muted));
             return;
         }
         let names: Vec<String> = items.iter().map(|x| x.0.clone()).collect();
@@ -698,7 +698,7 @@ impl App {
             }
         }
         p.vline(main.right(), r.y_range().shrink(6.0), Stroke::new(1.0, pal().outline));
-        p.text(main.center(), Align2::CENTER_CENTER, format!("{}  New key", ic::PLUS), semibold(13.5), pal().text);
+        p.text(main.center(), Align2::CENTER_CENTER, format!("{}  {}", ic::PLUS, tr("Tạo khoá", "New key")), semibold(13.5), pal().text);
         p.text(caret.center(), Align2::CENTER_CENTER, ic::CARET_DOWN, regular(13.0), pal().text_soft);
         if m.clicked() {
             self.panel = Some(Panel::NewKey(String::new()));
@@ -710,7 +710,7 @@ impl App {
             let mr = Rect::from_min_size(pos2(r.left(), r.bottom() + 4.0), vec2(200.0, 80.0));
             Area::new(Id::unique("keymenu")).order(Order::Foreground).fixed_pos(mr.min).show(ui.ctx(), |ui| {
                 ui.painter().rect(mr, 8, pal().surface, Stroke::new(1.0, pal().outline), StrokeKind::Inside);
-                for (k, (icon, name)) in [(ic::KEY, tr("Tạo key ED25519", "Generate ED25519 key")), (ic::FILE_ARROW_UP, tr("Nhập key có sẵn", "Import existing key"))].into_iter().enumerate() {
+                for (k, (icon, name)) in [(ic::KEY, tr("Tạo khoá ED25519", "Generate ED25519 key")), (ic::FILE_ARROW_UP, tr("Nhập khoá có sẵn", "Import existing key"))].into_iter().enumerate() {
                     let ir = Rect::from_min_size(mr.min + vec2(4.0, 4.0 + k as f32 * 36.0), vec2(192.0, 36.0));
                     let resp = ui.interact(ir, Id::unique(("keymenu", k)), Sense::click());
                     if resp.hovered() {
@@ -728,14 +728,14 @@ impl App {
             }
         }
         ui.add_space(22.0);
-        ui.label(RichText::new("Keys").font(semibold(15.0)));
+        ui.label(RichText::new(tr("Khoá SSH", "Keys")).font(semibold(15.0)));
         ui.add_space(10.0);
         if self.vault.keys.is_empty() {
-            ui.label(RichText::new(tr("Chưa có key", "No keys yet")).color(pal().muted));
+            ui.label(RichText::new(tr("Chưa có khoá", "No keys yet")).color(pal().muted));
             return;
         }
         let used = |n: &str| self.vault.hosts.iter().filter(|h| h.key == n).count();
-        let items: Vec<_> = self.vault.keys.iter().map(|k| (k.name.clone(), format!("{} · {} host", kind(&k.public_key), used(&k.name)), ic::KEY, false)).collect();
+        let items: Vec<_> = self.vault.keys.iter().map(|k| (k.name.clone(), format!("{} · {} {}", kind(&k.public_key), used(&k.name), tr("máy chủ", "hosts")), ic::KEY, false)).collect();
         let names: Vec<String> = items.iter().map(|x| x.0.clone()).collect();
         ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
             self.cards(ui, items, false, |app, i, hit| {
@@ -795,7 +795,7 @@ impl App {
                         ui.label(RichText::new(self.email.clone().unwrap_or_default()).color(pal().text_soft));
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                             if button(ui, &format!("{}  {}", ic::SIGN_OUT, tr("Đăng xuất", "Sign out")), Kind::Ghost).clicked() {
-                                let mut c = Confirm::new(tr("Đăng xuất?", "Sign out?"), tr("Máy này quên vault. Vault trên cloud vẫn còn.", "This device forgets the vault. The cloud vault stays."), tr("Đăng xuất", "Sign out"), Act::Logout);
+                                let mut c = Confirm::new(tr("Đăng xuất?", "Sign out?"), tr("Máy này quên vault. Vault trên đám mây vẫn còn.", "This device forgets the vault. The cloud vault stays."), tr("Đăng xuất", "Sign out"), Act::Logout);
                                 c.danger = false;
                                 self.confirm = Some(c);
                             }
@@ -806,7 +806,7 @@ impl App {
                     ui.add_space(12.0);
                     self.themes(ui);
                     ui.add_space(20.0);
-                    ui.label(RichText::new(tr("Icon app", "App icon")).font(semibold(16.0)));
+                    ui.label(RichText::new(tr("Biểu tượng", "App icon")).font(semibold(16.0)));
                     ui.add_space(12.0);
                     self.icons(ui);
                     ui.add_space(20.0);
@@ -897,7 +897,7 @@ impl App {
                     self.job(move || {
                         ctx.send_viewport_cmd(ViewportCommand::Icon(Some(Arc::new(icon::window(rgb)))));
                         icon::apply(rgb)?;
-                        Ok(Done::Msg(tr("Đã đổi icon", "Icon changed")))
+                        Ok(Done::Msg(tr("Đã đổi biểu tượng", "Icon changed")))
                     });
                 }
                 ui.add_space(2.0);
@@ -914,10 +914,10 @@ impl App {
         ui.painter().vline(r.left() + 0.5, r.y_range(), Stroke::new(1.0, pal().border));
         let mut ui = ui.new_child(UiBuilder::new().max_rect(r.shrink2(vec2(24.0, 20.0))).layout(Layout::top_down(Align::Min)));
         let title = match &self.panel {
-            Some(Panel::Host { old: Some(_), .. }) => tr("Sửa host", "Edit host").to_string(),
-            Some(Panel::Host { .. }) => "New host".into(),
-            Some(Panel::NewKey(_)) => tr("Tạo key", "New key").into(),
-            Some(Panel::Import(..)) => tr("Nhập key", "Import key").into(),
+            Some(Panel::Host { old: Some(_), .. }) => tr("Sửa máy chủ", "Edit host").to_string(),
+            Some(Panel::Host { .. }) => tr("Thêm máy chủ", "New host").into(),
+            Some(Panel::NewKey(_)) => tr("Tạo khoá", "New key").into(),
+            Some(Panel::Import(..)) => tr("Nhập khoá", "Import key").into(),
             Some(Panel::Key(n, _)) => n.clone(),
             None => return,
         };
@@ -941,20 +941,20 @@ impl App {
                 label(&mut ui, tr("Địa chỉ", "Address"));
                 field(&mut ui, &mut h.host, tr("IP hoặc domain", "IP or domain"), false);
                 ui.columns(2, |c| {
-                    label(&mut c[0], "Port");
+                    label(&mut c[0], tr("Cổng", "Port"));
                     field(&mut c[0], port, "22", false);
-                    label(&mut c[1], "User");
+                    label(&mut c[1], tr("Người dùng", "User"));
                     field(&mut c[1], &mut h.user, "root", false);
                 });
                 label(&mut ui, tr("Đăng nhập bằng", "Sign in with"));
-                ui::pills(&mut ui, &[tr("Mật khẩu", "Password"), "SSH key"], auth);
+                ui::pills(&mut ui, &[tr("Mật khẩu", "Password"), tr("Khoá SSH", "SSH key")], auth);
                 if *auth == 0 {
                     label(&mut ui, tr("Mật khẩu", "Password"));
                     field(&mut ui, &mut h.password, "", true);
                 } else {
-                    label(&mut ui, "Key");
+                    label(&mut ui, tr("Khoá", "Key"));
                     let sel = keys.iter().position(|k| *k == h.key);
-                    if let Some(i) = ui::select(&mut ui, Id::unique("hostkey"), &keys, sel, if keys.is_empty() { tr("Chưa có key", "No keys yet") } else { tr("Chọn key", "Choose key") }) {
+                    if let Some(i) = ui::select(&mut ui, Id::unique("hostkey"), &keys, sel, if keys.is_empty() { tr("Chưa có khoá", "No keys yet") } else { tr("Chọn khoá", "Choose key") }) {
                         h.key = keys[i].clone();
                     }
                 }
@@ -970,7 +970,7 @@ impl App {
                         act = Some(match port.trim().parse::<u16>() {
                             _ if h.name.is_empty() || h.host.is_empty() => Box::new(|a| a.toast(tr("Thiếu tên hoặc địa chỉ", "Name or address missing"), true)),
                             Err(_) => Box::new(|a| a.toast(tr("Port sai", "Invalid port"), true)),
-                            _ if *auth == 1 && h.key.is_empty() => Box::new(|a| a.toast(tr("Chưa chọn key", "No key selected"), true)),
+                            _ if *auth == 1 && h.key.is_empty() => Box::new(|a| a.toast(tr("Chưa chọn khoá", "No key selected"), true)),
                             Ok(p) => {
                                 h.port = p;
                                 if *auth == 0 {
@@ -980,7 +980,7 @@ impl App {
                                 }
                                 Box::new(move |a| {
                                     a.panel = None;
-                                    a.edit(tr("Đã lưu host", "Host saved"), move |v| {
+                                    a.edit(tr("Đã lưu máy chủ", "Host saved"), move |v| {
                                         match v.hosts.iter().position(|x| Some(&x.name) == old.as_ref() || x.name == h.name) {
                                             Some(i) => v.hosts[i] = h,
                                             None => v.hosts.push(h),
@@ -992,7 +992,7 @@ impl App {
                         });
                     }
                     if let Some(o) = old.clone() {
-                        if button(ui, "Connect", Kind::Ghost).clicked() {
+                        if button(ui, tr("Kết nối", "Connect"), Kind::Ghost).clicked() {
                             let o = o.clone();
                             act = Some(Box::new(move |a| a.connect(&o)));
                         }
@@ -1003,14 +1003,14 @@ impl App {
                 });
             }
             Panel::NewKey(name) => {
-                label(&mut ui, tr("Tên key", "Key name"));
+                label(&mut ui, tr("Tên khoá", "Key name"));
                 let f = field(&mut ui, name, tr("vd: laptop", "e.g. laptop"), false);
                 ui.add_space(18.0);
-                if (button(&mut ui, tr("Tạo key ED25519", "Generate ED25519 key"), Kind::Primary).clicked() || f.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter))) && !name.trim().is_empty() {
+                if (button(&mut ui, tr("Tạo khoá ED25519", "Generate ED25519 key"), Kind::Primary).clicked() || f.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter))) && !name.trim().is_empty() {
                     let n = name.trim().to_string();
                     act = Some(Box::new(move |a| {
                         a.panel = Some(Panel::Key(n.clone(), None));
-                        a.edit(tr("Đã tạo key", "Key created"), move |v| {
+                        a.edit(tr("Đã tạo khoá", "Key created"), move |v| {
                             let k = vault::keygen(&n)?;
                             v.keys.retain(|x| x.name != k.name);
                             v.keys.push(k);
@@ -1020,13 +1020,13 @@ impl App {
                 }
             }
             Panel::Import(name, pem) => {
-                label(&mut ui, tr("Tên key", "Key name"));
+                label(&mut ui, tr("Tên khoá", "Key name"));
                 field(&mut ui, name, tr("vd: id_ed25519", "e.g. id_ed25519"), false);
-                label(&mut ui, "Private key");
+                label(&mut ui, tr("Khoá riêng", "Private key"));
                 let (dr, dresp) = ui.allocate_exact_size(vec2(ui.available_width(), 72.0), Sense::click());
                 let hover = dresp.hovered() || ui.input(|i| !i.raw.hovered_files.is_empty());
                 ui.painter().rect(dr, 10, if hover { pal().accent_bg } else { pal().field }, Stroke::new(1.0, if hover { pal().accent } else { pal().field_border }), StrokeKind::Inside);
-                ui.painter().text(dr.center(), Align2::CENTER_CENTER, format!("{}  {}", ic::FILE_ARROW_UP, tr("Kéo file key vào đây hoặc bấm để chọn", "Drop a key file here or click to choose")), regular(13.5), pal().text_soft);
+                ui.painter().text(dr.center(), Align2::CENTER_CENTER, format!("{}  {}", ic::FILE_ARROW_UP, tr("Kéo file khoá vào đây hoặc bấm để chọn", "Drop a key file here or click to choose")), regular(13.5), pal().text_soft);
                 let mut path = ui.input(|i| i.raw.dropped_files.first().map(|f| f.path().to_path_buf()).filter(|p| p.is_file()));
                 if dresp.clicked() {
                     path = rfd::FileDialog::new().set_directory(std::env::home_dir().unwrap_or_default().join(".ssh")).pick_file();
@@ -1044,7 +1044,7 @@ impl App {
                     let (n, p) = (name.trim().to_string(), pem.clone());
                     act = Some(Box::new(move |a| {
                         a.panel = Some(Panel::Key(n.clone(), None));
-                        a.edit(tr("Đã nhập key", "Key imported"), move |v| {
+                        a.edit(tr("Đã nhập khoá", "Key imported"), move |v| {
                             let k = vault::import_key(&n, &p)?;
                             v.keys.retain(|x| x.name != k.name);
                             v.keys.push(k);
@@ -1060,34 +1060,34 @@ impl App {
                 };
                 label(&mut ui, tr("Loại", "Type"));
                 ui.label(kind(&k.public_key));
-                label(&mut ui, "Public key");
+                label(&mut ui, tr("Khoá công khai", "Public key"));
                 Frame::new().fill(pal().field).stroke(Stroke::new(1.0, pal().field_border)).corner_radius(8).inner_margin(12).show(&mut ui, |ui| {
                     ui.set_width(ui.available_width());
                     ui.add(Label::new(RichText::new(&k.public_key).font(FontId::monospace(12.0)).color(pal().text_soft)).selectable(true).wrap());
                 });
                 ui.add_space(10.0);
-                if button(&mut ui, &format!("{}  Copy public key", ic::COPY), Kind::Ghost).clicked() {
+                if button(&mut ui, &format!("{}  {}", ic::COPY, tr("Sao chép khoá công khai", "Copy public key")), Kind::Ghost).clicked() {
                     let pk = k.public_key.clone();
                     act = Some(Box::new(move |a| {
                         a.ctx.copy_text(pk);
-                        a.toast(tr("Đã copy", "Copied"), false);
+                        a.toast(tr("Đã sao chép", "Copied"), false);
                     }));
                 }
-                label(&mut ui, tr("Cài lên VPS", "Install on VPS"));
-                if let Some(i) = ui::select(&mut ui, Id::unique("pushhost"), &hosts, *target, if hosts.is_empty() { tr("Chưa có host", "No hosts yet") } else { tr("Chọn host", "Choose host") }) {
+                label(&mut ui, tr("Cài lên máy chủ", "Install on VPS"));
+                if let Some(i) = ui::select(&mut ui, Id::unique("pushhost"), &hosts, *target, if hosts.is_empty() { tr("Chưa có máy chủ", "No hosts yet") } else { tr("Chọn máy chủ", "Choose host") }) {
                     *target = Some(i);
                 }
                 ui.add_space(10.0);
                 let (kn, tg) = (name.clone(), target.and_then(|i| hosts.get(i).cloned()));
                 ui.horizontal(|ui| {
-                    if button(ui, tr("Cài key", "Install key"), Kind::Primary).clicked() {
+                    if button(ui, tr("Cài khoá", "Install key"), Kind::Primary).clicked() {
                         act = Some(Box::new(move |a| match tg {
                             Some(t) => a.push_key(kn, t),
-                            None => a.toast(tr("Chưa chọn host", "No host selected"), true),
+                            None => a.toast(tr("Chưa chọn máy chủ", "No host selected"), true),
                         }));
                     }
                     let n = name.clone();
-                    if button(ui, tr("Xoá key", "Delete key"), Kind::Ghost).clicked() {
+                    if button(ui, tr("Xoá khoá", "Delete key"), Kind::Ghost).clicked() {
                         act = Some(Box::new(move |a| a.confirm = Some(del_key(&n))));
                     }
                 });
@@ -1103,14 +1103,14 @@ impl App {
         let auth = self.vault.keys.iter().find(|k| !h.key.is_empty() && k.name == h.key).cloned();
         let Some(public) = self.vault.keys.iter().find(|k| k.name == key).map(|k| k.public_key.clone()) else { return };
         let rt = self.rt.handle().clone();
-        self.toast(format!("{} {host}…", tr("Đang cài key lên", "Installing key on")), false);
+        self.toast(format!("{} {host}…", tr("Đang cài khoá lên", "Installing key on")), false);
         self.job(move || {
             let cmd = format!("mkdir -p ~/.ssh && chmod 700 ~/.ssh && touch ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys && (grep -qxF '{public}' ~/.ssh/authorized_keys || echo '{public}' >> ~/.ssh/authorized_keys)");
             rt.block_on(ssh::exec(&h, auth.as_ref(), &cmd))?;
             let mut v = vault::load_fresh()?;
             v.hosts.iter_mut().filter(|x| x.name == host).for_each(|x| x.key = key.clone());
             vault::save(&v)?;
-            Ok(Done::Vault(v, Some(tr("Đã cài key, host chuyển sang đăng nhập bằng key", "Key installed, host now signs in with it"))))
+            Ok(Done::Vault(v, Some(tr("Đã cài khoá, máy chủ chuyển sang đăng nhập bằng khoá", "Key installed, host now signs in with it"))))
         });
     }
 
@@ -1316,13 +1316,13 @@ impl App {
 }
 
 fn del_key(name: &str) -> Confirm<Act> {
-    let body = format!("{} {name} {}", tr("Host đang dùng", "Hosts using"), tr("sẽ không vào được nữa. Gõ lại tên key để xoá.", "will lose access. Type the key name to delete."));
-    Confirm::new(tr("Xoá key?", "Delete key?"), body, tr("Xoá key", "Delete key"), Act::DelKey(name.into())).typed(name)
+    let body = format!("{} {name} {}", tr("Máy chủ đang dùng", "Hosts using"), tr("sẽ không vào được nữa. Gõ lại tên khoá để xoá.", "will lose access. Type the key name to delete."));
+    Confirm::new(tr("Xoá khoá?", "Delete key?"), body, tr("Xoá khoá", "Delete key"), Act::DelKey(name.into())).typed(name)
 }
 
 fn del_host(name: String) -> Confirm<Act> {
     let body = format!("{} {name} {}", tr("Xoá", "Remove"), tr("khỏi vault trên mọi máy.", "from the vault on every device."));
-    Confirm::new(tr("Xoá host?", "Delete host?"), body, tr("Xoá", "Delete"), Act::DelHost(name))
+    Confirm::new(tr("Xoá máy chủ?", "Delete host?"), body, tr("Xoá", "Delete"), Act::DelHost(name))
 }
 
 fn kind(public: &str) -> String {
