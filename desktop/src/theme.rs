@@ -183,6 +183,28 @@ pub fn logo(ui: &Ui, center: Pos2, h: f32, color: Color32) {
     Image::new(include_image!("../../assets/kick-w.svg")).tint(color).fit_to_exact_size(r.size()).paint_at(ui, r);
 }
 
+pub const ANIM: f32 = 0.28;
+
+/// Hover/chọn: 0..1 có easing
+pub fn anim(ctx: &Context, id: Id, on: bool) -> f32 {
+    ctx.animate_bool_with_time_and_easing(id, on, ANIM, emath::easing::cubic_out)
+}
+
+/// Trượt mượt tới `target` (vị trí nav, pills)
+pub fn glide(ctx: &Context, id: Id, target: f32) -> f32 {
+    let now = ctx.input(|i| i.time);
+    let mut s: (f32, f32, f64) = ctx.data_mut(|d| *d.get_temp_mut_or(id, (target, target, now)));
+    let at = |s: (f32, f32, f64)| s.0 + (s.1 - s.0) * emath::easing::cubic_out((((now - s.2) as f32) / ANIM).clamp(0.0, 1.0));
+    if s.1 != target {
+        s = (at(s), target, now);
+        ctx.data_mut(|d| d.insert_temp(id, s));
+    }
+    if now - s.2 < ANIM as f64 {
+        ctx.request_repaint();
+    }
+    at(s)
+}
+
 /// Độ 0..1 chạy dần từ lúc `since`, tự xin vẽ lại
 pub fn ease_in(ctx: &Context, since: std::time::Instant, secs: f32) -> f32 {
     let t = (since.elapsed().as_secs_f32() / secs).min(1.0);

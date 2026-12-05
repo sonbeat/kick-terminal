@@ -15,9 +15,9 @@ pub fn button(ui: &mut Ui, label: &str, kind: Kind) -> Response {
 pub fn button_w(ui: &mut Ui, label: &str, kind: Kind, min_w: f32) -> Response {
     let font = semibold(13.5);
     let g = ui.painter().layout_no_wrap(label.into(), font.clone(), pal().text);
-    let (r, resp) = ui.allocate_exact_size(vec2((g.size().x + 32.0).max(min_w), 36.0), Sense::click());
+    let (r, resp) = ui.allocate_exact_size(vec2((g.size().x + 32.0).max(min_w), 40.0), Sense::click());
     let h = resp.hovered();
-    let t = ui.ctx().animate_bool_with_time(resp.id, h, 0.12);
+    let t = anim(ui.ctx(), resp.id, h);
     let (a, b, border, text) = match kind {
         Kind::Primary => (pal().accent, pal().accent_hover, Color32::TRANSPARENT, pal().on_accent),
         Kind::Ghost => (Color32::TRANSPARENT, pal().hover, pal().outline, pal().text),
@@ -33,9 +33,9 @@ pub fn button_w(ui: &mut Ui, label: &str, kind: Kind, min_w: f32) -> Response {
 
 /// Nút "Đăng nhập bằng Google" theo mẫu chính chủ (nền trắng, logo G 4 màu)
 pub fn google_button(ui: &mut Ui, w: f32) -> Response {
-    let (r, resp) = ui.allocate_exact_size(vec2(w, 44.0), Sense::click());
+    let (r, resp) = ui.allocate_exact_size(vec2(w, 40.0), Sense::click());
     let p = ui.painter();
-    p.rect(r, 22, if resp.hovered() { hex(0xf1f3f4) } else { Color32::WHITE }, Stroke::new(1.0, hex(0x747775)), StrokeKind::Inside);
+    p.rect(r, 20, if resp.hovered() { hex(0xf1f3f4) } else { Color32::WHITE }, Stroke::new(1.0, hex(0x747775)), StrokeKind::Inside);
     let font = medium(14.5);
     let g = p.layout_no_wrap("Đăng nhập bằng Google".into(), font, hex(0x1f1f1f));
     let x = r.center().x - (20.0 + 12.0 + g.size().x) / 2.0;
@@ -69,7 +69,7 @@ pub fn field(ui: &mut Ui, value: &mut String, hint: &str, password: bool) -> Res
 }
 
 pub fn field_w(ui: &mut Ui, value: &mut String, hint: &str, password: bool, w: f32) -> Response {
-    let (r, _) = ui.allocate_exact_size(vec2(w, 38.0), Sense::hover());
+    let (r, _) = ui.allocate_exact_size(vec2(w, 40.0), Sense::hover());
     let bg = ui.painter().add(Shape::Noop);
     let te = TextEdit::singleline(value)
         .password(password)
@@ -123,11 +123,11 @@ pub fn check(ui: &mut Ui, on: &mut bool, text: &str) -> Response {
 pub fn pills(ui: &mut Ui, options: &[&str], selected: &mut usize) -> bool {
     let mut changed = false;
     let w = ui.available_width();
-    let (r, _) = ui.allocate_exact_size(vec2(w, 36.0), Sense::hover());
+    let (r, _) = ui.allocate_exact_size(vec2(w, 40.0), Sense::hover());
     ui.painter().rect(r, 8, pal().field, Stroke::new(1.0, pal().field_border), StrokeKind::Inside);
     let pw = (w - 6.0) / options.len() as f32;
-    let pill = |x: f32| Rect::from_min_size(pos2(r.left() + 3.0 + x * pw, r.top() + 3.0), vec2(pw, 30.0));
-    let x = ui.ctx().animate_value_with_time(ui.scope_id().with("pills"), *selected as f32, 0.16);
+    let pill = |x: f32| Rect::from_min_size(pos2(r.left() + 3.0 + x * pw, r.top() + 3.0), vec2(pw, 34.0));
+    let x = glide(ui.ctx(), ui.scope_id().with("pills"), *selected as f32);
     for (i, o) in options.iter().enumerate() {
         let resp = ui.interact(pill(i as f32), ui.scope_id().with(("pill", i, *o)), Sense::click());
         if resp.hovered() && *selected != i {
@@ -174,7 +174,7 @@ const MAX_ROWS: usize = 6;
 
 /// Select tự vẽ (port từ KICK DAW): >6 lựa chọn thì có ô tìm, Enter chọn kết quả đầu
 pub fn select(ui: &mut Ui, id: Id, options: &[String], selected: Option<usize>, placeholder: &str) -> Option<usize> {
-    let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 38.0), Sense::click());
+    let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 40.0), Sense::click());
     let ctx = ui.ctx().clone();
     let mut st: SelState = ctx.data(|d| d.get_temp(id)).unwrap_or_default();
     let p = ui.painter();
@@ -281,7 +281,7 @@ impl<A> Confirm<A> {
     pub fn show(&mut self, ctx: &Context) -> Option<bool> {
         let screen = ctx.content_rect();
         let mut out = None;
-        let t = ease_in(ctx, self.born, 0.16);
+        let t = ease_in(ctx, self.born, 0.28);
         Area::new(Id::unique("confirm")).order(Order::Foreground).fixed_pos(screen.min).show(ctx, |ui| {
             ui.multiply_opacity(t);
             if ui.allocate_rect(screen, Sense::click()).clicked() {
@@ -304,7 +304,7 @@ impl<A> Confirm<A> {
             p.galley(pos2(m.left() + 72.0, m.top() + 64.0), body.clone(), pal().text_soft);
             let ok_enabled = self.typed.as_ref().is_none_or(|t| *t == self.input);
             if let Some(t) = &self.typed {
-                let fr = Rect::from_min_size(pos2(m.left() + 72.0, m.top() + 76.0 + body.size().y), vec2(w - 92.0, 38.0));
+                let fr = Rect::from_min_size(pos2(m.left() + 72.0, m.top() + 76.0 + body.size().y), vec2(w - 92.0, 40.0));
                 let mut child = ui.new_child(UiBuilder::new().max_rect(fr));
                 field(&mut child, &mut self.input, t, false).request_focus();
             }
