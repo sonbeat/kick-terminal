@@ -253,7 +253,8 @@ impl App {
                     _ => {
                         let (p, to) = (s("remote_path"), s("local_dir"));
                         let to = if to.is_empty() { std::env::home_dir().unwrap_or_default().join("Downloads") } else { to.into() };
-                        let (dir, file) = p.trim_end_matches('/').rsplit_once('/').map_or((".", p.as_str()), |(d, f)| (if d.is_empty() { "/" } else { d }, f));
+                        let p = p.trim_end_matches('/');
+                        let (dir, file) = p.rsplit_once('/').map_or((".", p), |(d, f)| (if d.is_empty() { "/" } else { d }, f));
                         if file.is_empty() || file == "." || file == ".." { Err("remote_path must name one file or folder".into()) } else if !to.is_absolute() || !to.is_dir() { Err("local_dir must be an existing absolute folder".into()) } else { Ok(Op::Down(dir.into(), vec![file.into()], to)) }
                     }
                 };
@@ -348,8 +349,8 @@ fn dial() -> Result<(TcpStream, String)> {
 fn relay(mut c: TcpStream, token: String, p: &Value) -> Result<(bool, String)> {
     writeln!(c, "{}", json!({"token": token, "name": p["name"], "args": p["arguments"]}))?;
     let mut line = String::new();
-    BufReader::new(c).read_line(&mut line)?;
-    let m: Value = serde_json::from_str(&line).context("KICK Terminal closed or Claude control was turned off")?;
+    BufReader::new(c).read_line(&mut line).ok();
+    let m: Value = serde_json::from_str(&line).ok().context("KICK Terminal closed or Claude control was turned off before it answered")?;
     Ok((m["bad"] == true, m["text"].as_str().unwrap_or_default().into()))
 }
 

@@ -859,6 +859,20 @@ impl App {
                         self.sync_form(ui, 360.0);
                     }
                     ui.add_space(28.0);
+                    ui.label(RichText::new("Claude (MCP)").font(semibold(16.0)));
+                    ui.add_space(8.0);
+                    let mut on = self.mcp.is_some();
+                    if ui::check(ui, &mut on, tr("Cho phép Claude điều khiển", "Allow Claude to control")).clicked() {
+                        self.mcp_toggle(on);
+                    }
+                    if self.mcp.is_some() {
+                        let copied = ui::key_area(ui, tr("Claude Code: chạy lệnh này trong terminal", "Claude Code: run this in a terminal"), &mut mcp::setup(false), "", 2)
+                            | ui::key_area(ui, "Claude Desktop: claude_desktop_config.json", &mut mcp::setup(true), "", 10);
+                        if copied {
+                            self.toast(tr("Đã sao chép", "Copied"), false);
+                        }
+                    }
+                    ui.add_space(28.0);
                     ui.label(RichText::new(tr("Giao diện", "Appearance")).font(semibold(16.0)));
                     ui.add_space(12.0);
                     self.themes(ui);
@@ -873,20 +887,6 @@ impl App {
                     if ui.allocate_ui(vec2(320.0, 40.0), |ui| ui::pills(ui, &["Tiếng Việt", "English"], &mut l)).inner {
                         theme::set_lang(l);
                         theme::save_prefs(self.icon);
-                    }
-                    ui.add_space(28.0);
-                    ui.label(RichText::new("Claude (MCP)").font(semibold(16.0)));
-                    ui.add_space(8.0);
-                    let mut on = self.mcp.is_some();
-                    if ui::check(ui, &mut on, tr("Cho phép Claude điều khiển", "Allow Claude to control")).clicked() {
-                        self.mcp_toggle(on);
-                    }
-                    if self.mcp.is_some() {
-                        let copied = ui::key_area(ui, tr("Claude Code: chạy lệnh này trong terminal", "Claude Code: run this in a terminal"), &mut mcp::setup(false), "", 2)
-                            | ui::key_area(ui, "Claude Desktop: claude_desktop_config.json", &mut mcp::setup(true), "", 10);
-                        if copied {
-                            self.toast(tr("Đã sao chép", "Copied"), false);
-                        }
                     }
                     ui.add_space(24.0);
                 });
