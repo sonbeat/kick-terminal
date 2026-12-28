@@ -6,7 +6,7 @@ use alacritty_terminal::selection::{Selection, SelectionType};
 use alacritty_terminal::term::{Config, Term, TermMode, cell::Flags, color::Colors};
 use alacritty_terminal::vte::ansi::{Color as TColor, CursorShape, Processor, Rgb};
 use eframe::egui::*;
-use kick::ssh;
+use kick::{ssh, tr};
 use kick::vault::{Host, Key as SshKey};
 use russh::{ChannelMsg, Disconnect};
 use std::sync::{Arc, Mutex};
@@ -98,6 +98,8 @@ pub struct Session {
     wheel: f32,
     id: Id,
     pub ai: Option<crate::agent::Agent>,
+    pub seen: State,
+    pub since: Option<Instant>,
 }
 
 impl Session {
@@ -109,11 +111,16 @@ impl Session {
         let emu = Arc::new(Mutex::new(Emu { term, parser: Processor::new() }));
         let state = Arc::new(Mutex::new(State::Connecting));
         rt.spawn(run(h.clone(), k, rx, emu.clone(), state.clone(), ctx.clone()));
-        Session { name: h.name, emu, tx, state, extra, size: (100, 30), wheel: 0.0, id: Id::unique(("term", n)), ai: None }
+        Session { name: h.name, emu, tx, state, extra, size: (100, 30), wheel: 0.0, id: Id::unique(("term", n)), ai: None, seen: State::Connecting, since: None }
     }
 
     pub fn state(&self) -> State {
         self.state.lock().unwrap().clone()
+    }
+
+    pub fn ended(&mut self) -> Option<(bool, &'static str, String)> {
+        let s = self.since.take()?.elapsed().as_secs();
+        Some((false, tr("Đã ngắt", "Disconnected"), format!("{} · {:02}:{:02}:{:02}", self.name, s / 3600, s / 60 % 60, s % 60)))
     }
 
     pub fn retry(&self) {
@@ -571,7 +578,7 @@ async fn once(h: &Host, k: Option<&SshKey>, rx: &mut UnboundedReceiver<Cmd>, emu
                 }
                 Some(ChannelMsg::ExitStatus { .. } | ChannelMsg::ExitSignal { .. } | ChannelMsg::Close) => return Ok(false),
                 Some(_) => {}
-                None => anyhow::bail!(kick::tr("đứt kết nối", "connection dropped")),
+                None => anyhow::bail!(tr("đứt kết nối", "connection dropped")),
             },
         }
     }

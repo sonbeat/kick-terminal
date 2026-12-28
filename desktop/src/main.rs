@@ -2,6 +2,7 @@
 mod agent;
 mod caption;
 mod icon;
+mod log;
 mod term;
 mod theme;
 mod ui;
@@ -27,6 +28,7 @@ enum Page {
     Hosts,
     Keys,
     Ai,
+    Log,
     Settings,
 }
 
@@ -39,7 +41,7 @@ enum Stage {
 }
 
 enum Done {
-    Vault(Vault, Option<&'static str>),
+    Vault(Vault, Option<(&'static str, String)>),
     Email(String),
     Answer(String),
     Agent(Id, Result<String, String>),
@@ -54,6 +56,7 @@ enum Panel {
 enum Act {
     DelHost(String),
     DelKey(String),
+    ClearLog,
     Logout,
 }
 
@@ -99,6 +102,8 @@ struct App {
     was_focused: bool,
     test_typed: bool,
     icon: usize,
+    log: Vec<log::Entry>,
+    log_q: String,
 }
 
 impl App {
@@ -135,6 +140,8 @@ impl App {
             was_focused: true,
             test_typed: false,
             icon,
+            log: log::load(),
+            log_q: String::new(),
         };
         match std::env::var("KICK_TEST_DEMO").as_deref() {
             Ok(page) => app.demo(page),
@@ -166,6 +173,13 @@ impl App {
             "unlock" => self.stage = Stage::Unlock,
             "ai" => self.page = Page::Ai,
             "settings" => self.page = Page::Settings,
+            "log" => {
+                self.page = Page::Log;
+                self.log(false, tr("Đã đăng nhập", "Signed in"), "demo@kick.vn");
+                self.log(false, tr("Đã kết nối", "Connected"), "vps-sg");
+                self.log(true, tr("Mất kết nối", "Connection lost"), "vps-sg · đứt kết nối");
+                self.log(false, tr("Đã lưu khoá", "Key saved"), "sonbeat-pc");
+            }
             "term" => {
                 let spec = std::env::var("KICK_TEST_SSH").unwrap_or_default();
                 let (cred, addr) = spec.rsplit_once('@').unwrap_or(("root:", &spec));
@@ -190,12 +204,41 @@ impl App {
         });
     }
 
-    fn edit(&mut self, msg: &'static str, f: impl FnOnce(&mut Vault) -> anyhow::Result<()> + Send + 'static) {
+    fn log(&mut self, bad: bool, what: &str, on: &str) {
+        let e = log::Entry::new(bad, what, on);
+        log::add(&e);
+        self.log.push(e);
+    }
+
+    fn track(&mut self) {
+        let mut out = vec![];
+        for s in &mut self.tabs {
+            let st = s.state();
+            if std::mem::discriminant(&st) == std::mem::discriminant(&s.seen) {
+                continue;
+            }
+            match &st {
+                State::Ready => {
+                    s.since.get_or_insert_with(Instant::now);
+                    out.push((false, tr("Đã kết nối", "Connected"), s.name.clone()));
+                }
+                State::Lost(e, _) => out.push((true, tr("Mất kết nối", "Connection lost"), format!("{} · {e}", s.name))),
+                State::Failed(e) => out.push((true, tr("Không kết nối được", "Could not connect"), format!("{} · {e}", s.name))),
+                State::Closed => out.extend(s.ended()),
+                State::Connecting => {}
+            }
+            s.seen = st;
+        }
+        out.into_iter().for_each(|(bad, what, on)| self.log(bad, what, &on));
+    }
+
+    fn edit(&mut self, msg: &'static str, on: impl Into<String>, f: impl FnOnce(&mut Vault) -> anyhow::Result<()> + Send + 'static) {
+        let on = on.into();
         self.job(move || {
             let mut v = vault::load_fresh()?;
             f(&mut v)?;
             vault::save(&v)?;
-            Ok(Done::Vault(v, Some(msg)))
+            Ok(Done::Vault(v, Some((msg, on))))
         });
     }
 
@@ -215,11 +258,13 @@ impl App {
                     }
                     self.master.clear();
                     self.err.clear();
-                    if let Some(m) = msg {
+                    if let Some((m, on)) = msg {
+                        self.log(false, m, &on);
                         self.toast(m, false);
                     }
                 }
                 Ok(Done::Email(e)) => {
+                    self.log(false, tr("Đã đăng nhập", "Signed in"), &e);
                     self.email = Some(e);
                     self.stage = Stage::Waiting;
                     self.job(|| Ok(Done::Vault(vault::load()?, None)));
@@ -298,8 +343,15 @@ impl App {
         self.vault.hosts.iter().filter(|h| q.is_empty() || [&h.name, &h.host, &h.user].iter().any(|s| ui::fold(s).contains(&q))).collect()
     }
 
+    fn end_all(&mut self) {
+        let out: Vec<_> = self.tabs.iter_mut().filter_map(Session::ended).collect();
+        out.into_iter().for_each(|(bad, what, on)| self.log(bad, what, &on));
+    }
+
     fn close_tab(&mut self, i: usize) {
-        self.tabs.remove(i);
+        if let Some((bad, what, on)) = self.tabs.remove(i).ended() {
+            self.log(bad, what, &on);
+        }
         self.active = match self.active {
             Some(a) if a == i => (!self.tabs.is_empty()).then(|| i.min(self.tabs.len() - 1)),
             Some(a) if a > i => Some(a - 1),
@@ -311,13 +363,19 @@ impl App {
         match a {
             Act::DelHost(n) => {
                 self.panel = None;
-                self.edit(tr("Đã xoá máy chủ", "Host deleted"), move |v| Ok(v.hosts.retain(|h| h.name != n)));
+                self.edit(tr("Đã xoá máy chủ", "Host deleted"), n.clone(), move |v| Ok(v.hosts.retain(|h| h.name != n)));
             }
             Act::DelKey(n) => {
                 self.panel = None;
-                self.edit(tr("Đã xoá khoá", "Key deleted"), move |v| Ok(v.keys.retain(|k| k.name != n)));
+                self.edit(tr("Đã xoá khoá", "Key deleted"), n.clone(), move |v| Ok(v.keys.retain(|k| k.name != n)));
+            }
+            Act::ClearLog => {
+                log::clear();
+                self.log.clear();
             }
             Act::Logout => {
+                self.end_all();
+                self.log(false, tr("Đã đăng xuất", "Signed out"), &self.email.clone().unwrap_or_default());
                 vault::logout();
                 self.tabs.clear();
                 self.active = None;
@@ -491,7 +549,7 @@ impl App {
                         let m = self.master.clone();
                         self.job(move || {
                             vault::set_secret("master", &m)?;
-                            Ok(Done::Vault(vault::load_fresh()?, Some(tr("Đã chuyển vault sang khoá tài khoản Google", "Vault now uses your Google account key"))))
+                            Ok(Done::Vault(vault::load_fresh()?, Some((tr("Đã chuyển vault sang khoá tài khoản Google", "Vault now uses your Google account key"), String::new()))))
                         });
                     }
                     ui.add_space(8.0);
@@ -506,7 +564,7 @@ impl App {
     fn nav(&mut self, ui: &mut Ui, r: Rect) {
         let p = ui.painter().clone();
         p.rect_filled(r, 0, pal().workspace);
-        let items = [(Page::Hosts, ic::HARD_DRIVES, tr("Máy chủ", "Hosts")), (Page::Keys, ic::KEY, tr("Khoá SSH", "Keychain")), (Page::Ai, ic::SPARKLE, "AI"), (Page::Settings, ic::GEAR_SIX, tr("Cài đặt", "Settings"))];
+        let items = [(Page::Hosts, ic::HARD_DRIVES, tr("Máy chủ", "Hosts")), (Page::Keys, ic::KEY, tr("Khoá SSH", "Keychain")), (Page::Ai, ic::SPARKLE, "AI"), (Page::Log, ic::CLOCK_COUNTER_CLOCKWISE, tr("Nhật ký", "History")), (Page::Settings, ic::GEAR_SIX, tr("Cài đặt", "Settings"))];
         let row = |k: f32| Rect::from_min_size(pos2(r.left() + 10.0, r.top() + 24.0 + k * 44.0), vec2(r.width() - 20.0, 40.0));
         let cur = items.iter().position(|x| x.0 == self.page).unwrap_or(0);
         let y = cur as f32;
@@ -686,6 +744,36 @@ impl App {
         });
     }
 
+    fn history(&mut self, ui: &mut Ui) {
+        ui.horizontal(|ui| {
+            ui::field_w(ui, &mut self.log_q, tr("Tìm máy chủ, khoá, thao tác…", "Search hosts, keys, actions…"), false, (ui.available_width() - 150.0).max(120.0));
+            if button(ui, &format!("{}  {}", ic::TRASH, tr("Xoá nhật ký", "Clear")), Kind::Ghost).clicked() && !self.log.is_empty() {
+                self.confirm = Some(Confirm::new(tr("Xoá nhật ký?", "Clear history?"), tr("Xoá toàn bộ lịch sử trên máy này.", "Removes all history on this device."), tr("Xoá", "Delete"), Act::ClearLog));
+            }
+        });
+        ui.add_space(18.0);
+        let q = ui::fold(&self.log_q);
+        let rows: Vec<&log::Entry> = self.log.iter().rev().filter(|e| q.is_empty() || [&e.at, &e.what, &e.on].iter().any(|s| ui::fold(s).contains(&q))).collect();
+        if rows.is_empty() {
+            ui.label(RichText::new(if self.log.is_empty() { tr("Chưa có hoạt động", "No activity yet") } else { tr("Không tìm thấy", "No results") }).color(pal().muted));
+            return;
+        }
+        ui.spacing_mut().item_spacing.y = 0.0;
+        ScrollArea::vertical().auto_shrink(false).show_rows(ui, 40.0, rows.len(), |ui, range| {
+            for e in &rows[range] {
+                let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 40.0), Sense::hover());
+                let (p, y) = (ui.painter(), r.center().y);
+                p.hline(r.x_range(), r.bottom() - 0.5, Stroke::new(1.0, pal().border));
+                p.text(pos2(r.left(), y), Align2::LEFT_CENTER, &e.at, FontId::monospace(12.0), pal().muted);
+                p.circle_filled(pos2(r.left() + 164.0, y), 3.5, if e.bad { pal().danger } else { pal().ok });
+                let f = medium(13.5);
+                let w = p.text(pos2(r.left() + 180.0, y), Align2::LEFT_CENTER, &e.what, f, pal().text).width();
+                let x = r.left() + 196.0 + w;
+                p.text(pos2(x, y), Align2::LEFT_CENTER, fit(p, &e.on, &regular(13.5), r.right() - x), regular(13.5), pal().text_soft);
+            }
+        });
+    }
+
     fn ai(&mut self, ui: &mut Ui) {
         ui.label(RichText::new("AI").font(semibold(20.0)));
         ui.add_space(14.0);
@@ -764,7 +852,7 @@ impl App {
                     ui.add_space(16.0);
                     if button(ui, tr("Lưu", "Save"), Kind::Primary).clicked() {
                         let (key, model) = (std::mem::take(&mut self.ai_key), self.model.trim().to_string());
-                        self.edit(tr("Đã lưu", "Saved"), move |v| {
+                        self.edit(tr("Đã lưu cài đặt AI", "AI settings saved"), "OpenRouter", move |v| {
                             if !key.trim().is_empty() {
                                 v.openrouter_key = key.trim().into();
                             }
@@ -914,7 +1002,7 @@ impl App {
                                 }
                                 Box::new(move |a| {
                                     a.panel = None;
-                                    a.edit(tr("Đã lưu máy chủ", "Host saved"), move |v| {
+                                    a.edit(tr("Đã lưu máy chủ", "Host saved"), h.name.clone(), move |v| {
                                         match v.hosts.iter().position(|x| Some(&x.name) == old.as_ref() || x.name == h.name) {
                                             Some(i) => v.hosts[i] = h,
                                             None => v.hosts.push(h),
@@ -1012,7 +1100,7 @@ impl App {
         match made {
             Ok(k) => {
                 self.open_key(Some(k.clone()));
-                self.edit(if gen_new { tr("Đã tạo khoá", "Key created") } else { tr("Đã lưu khoá", "Key saved") }, move |v| {
+                self.edit(if gen_new { tr("Đã tạo khoá", "Key created") } else { tr("Đã lưu khoá", "Key saved") }, k.name.clone(), move |v| {
                     match v.keys.iter_mut().find(|x| x.name == k.name) {
                         Some(x) => *x = k,
                         None => v.keys.push(k),
@@ -1036,7 +1124,7 @@ impl App {
             let mut v = vault::load_fresh()?;
             v.hosts.iter_mut().filter(|x| x.name == host).for_each(|x| x.key = key.clone());
             vault::save(&v)?;
-            Ok(Done::Vault(v, Some(tr("Đã cài khoá, máy chủ chuyển sang đăng nhập bằng khoá", "Key installed, host now signs in with it"))))
+            Ok(Done::Vault(v, Some((tr("Đã cài khoá, máy chủ chuyển sang đăng nhập bằng khoá", "Key installed, host now signs in with it"), format!("{key} → {host}")))))
         });
     }
 
@@ -1256,8 +1344,13 @@ fn kind(public: &str) -> String {
 }
 
 impl eframe::App for App {
+    fn on_exit(&mut self) {
+        self.end_all();
+    }
+
     fn ui(&mut self, root: &mut Ui, _: &mut eframe::Frame) {
         self.poll();
+        self.track();
         for i in 0..self.tabs.len() {
             self.agent_tick(i);
         }
@@ -1299,6 +1392,7 @@ impl eframe::App for App {
                 Page::Hosts => self.hosts(&mut ui),
                 Page::Keys => self.keys(&mut ui),
                 Page::Ai => self.ai(&mut ui),
+                Page::Log => self.history(&mut ui),
                 Page::Settings => self.settings(&mut ui),
             }
             if let Some(pr) = panel {
