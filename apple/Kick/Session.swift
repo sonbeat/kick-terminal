@@ -58,7 +58,6 @@ final class Session: ObservableObject {
     let server: Server
     let key: VaultKey?
     let view: TerminalView
-    let ai = Agent()
     private let bridge = TermBridge()
     @Published var status = tr("Đang kết nối...", "Connecting...")
     @Published var ended = false
@@ -67,6 +66,7 @@ final class Session: ObservableObject {
     private var writer: TTYStdinWriter?
     private var userClosed = false
     private var connectedOnce = false
+    private var up = false
     private var nudge = false
     private var lastPong = Date.distantPast
 
@@ -83,13 +83,7 @@ final class Session: ObservableObject {
             guard let w = self?.writer else { return }
             Task { try? await w.changeSize(cols: c, rows: r, pixelWidth: 0, pixelHeight: 0) }
         }
-        ai.session = self
         Task { await loop() }
-    }
-
-    func screen() -> String {
-        let t = view.getTerminal()
-        return (0..<t.rows).map { t.getLine(row: $0)?.translateToString(trimRight: true) ?? "" }.joined(separator: "\n").trimmed
     }
 
     func focus() {
@@ -104,8 +98,6 @@ final class Session: ObservableObject {
         guard let w = writer else { return }
         Task { try? await w.write(ByteBuffer(bytes: bytes)) }
     }
-
-    func type(_ text: String) { write(Array(text.utf8)) }
 
     func close() {
         userClosed = true
@@ -125,18 +117,25 @@ final class Session: ObservableObject {
     private func loop() async {
         var wait = 1
         while !userClosed {
+            var on = server.name
             do {
                 try await runOnce()
                 try? await Task.sleep(nanoseconds: 300_000_000)
                 if client?.isConnected == true { break }
             } catch {
+                on += " · " + error.localizedDescription
                 if !connectedOnce {
+                    History.shared.add(true, tr("Không kết nối được", "Could not connect"), on)
                     failed = true
                     status = error.localizedDescription
                     return
                 }
             }
             if userClosed { break }
+            if up {
+                up = false
+                History.shared.add(true, tr("Mất kết nối", "Connection lost"), on)
+            }
             status = tr("Mất kết nối, đang nối lại...", "Connection lost, reconnecting...")
             for _ in 0..<(wait * 4) where !nudge && !userClosed {
                 try? await Task.sleep(nanoseconds: 250_000_000)
@@ -146,6 +145,10 @@ final class Session: ObservableObject {
         }
         try? await client?.close()
         ended = true
+        if up {
+            up = false
+            History.shared.add(false, tr("Đã ngắt", "Disconnected"), server.name)
+        }
     }
 
     private func runOnce() async throws {
@@ -165,16 +168,15 @@ final class Session: ObservableObject {
             await MainActor.run {
                 self.writer = outbound
                 self.status = ""
+                self.up = true
+                History.shared.add(false, tr("Đã kết nối", "Connected"), self.server.name)
             }
             if self.server.tmux { try await outbound.write(ByteBuffer(string: tmuxBoot)) }
             for try await chunk in inbound {
                 switch chunk {
                 case .stdout(let b), .stderr(let b):
                     let bytes = [UInt8](b.readableBytesView)
-                    await MainActor.run {
-                        self.view.feed(byteArray: bytes[...])
-                        if self.ai.running { self.ai.check(self.screen()) }
-                    }
+                    await MainActor.run { self.view.feed(byteArray: bytes[...]) }
                 default:
                     break
                 }

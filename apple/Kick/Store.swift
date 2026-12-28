@@ -7,8 +7,25 @@ import UIKit
 import AppKit
 #endif
 
-let apiBase = "https://terminal.kick.vn"
-let defaultModel = "anthropic/claude-sonnet-5.5"
+private let oldApi = "https://terminal.kick.vn"
+// Keychain còn sau khi gỡ app
+var apiBase: String { Keychain.get("api") ?? oldApi }
+
+func cleanApi(_ url: String) throws -> String {
+    var u = url.trimmed
+    while u.hasSuffix("/") { u.removeLast() }
+    if !u.contains("://") { u = "https://" + u }
+    let host = u.range(of: "://").map { String(u[$0.upperBound...]) } ?? ""
+    let home = ["localhost", "127.0.0.1"].contains(host.components(separatedBy: ":")[0])
+    let bad = host.isEmpty || host.contains { "/@?#".contains($0) || $0.isWhitespace }
+    guard !bad, u.hasPrefix("https://") || (home && u.hasPrefix("http://")), URL(string: u) != nil else {
+        throw KickError(tr("Địa chỉ server sai, cần dạng https://terminal.example.com", "Invalid server address, use https://terminal.example.com"))
+    }
+    return u
+}
+
+private let localFile = dataDir.appendingPathComponent("local.kick")
+private var localExists: Bool { FileManager.default.fileExists(atPath: localFile.path) }
 
 @MainActor
 final class Store: ObservableObject {
@@ -18,24 +35,96 @@ final class Store: ObservableObject {
     @Published var toast: String?
     @Published var busy = false
     @Published var email = UserDefaults.standard.string(forKey: "email") ?? ""
-    @Published var needsSetup = Keychain.get("session") == nil
+    @Published var needsSetup = Keychain.get("session") == nil && !localExists
     @Published var needsMaster = false
     private var migrate = false
+    private var merging = false
 
     private let anchor = AuthAnchor()
     private var authSession: ASWebAuthenticationSession?
 
-    private var cache: URL {
-        let d = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("KICK")
-        try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
-        return d.appendingPathComponent("vault.kick")
-    }
+    private let cache = dataDir.appendingPathComponent("vault.kick")
+
+    // Chỉ lưu trên máy này
+    var local: Bool { Keychain.get("session") == nil && localExists }
 
     init() {
+        if Keychain.get("session") != nil, Keychain.get("api") == nil { Keychain.set("api", oldApi) }
         if !needsSetup { Task { await load() } }
     }
 
-    func login() {
+    private func localOpen() throws -> Vault {
+        guard let k = Keychain.get("lkey") else {
+            throw KickError(tr("Mất khoá vault trong Keychain của máy này", "The vault key is missing from this device's Keychain"))
+        }
+        return try Crypto.open(String(contentsOf: localFile, encoding: .utf8), k)
+    }
+
+    private func localSave(_ v: Vault) throws {
+        if localExists {
+            _ = try localOpen()
+        } else if Keychain.get("lkey") == nil {
+            Keychain.set("lkey", Data((0..<32).map { _ in UInt8.random(in: 0...255) }).base64EncodedString())
+        }
+        guard let k = Keychain.get("lkey") else {
+            throw KickError(tr("Không lưu được khoá vault vào Keychain", "Could not save the vault key to the Keychain"))
+        }
+        #if os(iOS)
+        let opts: Data.WritingOptions = [.atomic, .completeFileProtection]
+        #else
+        let opts: Data.WritingOptions = [.atomic]
+        #endif
+        try Data(Crypto.seal(v, k).utf8).write(to: localFile, options: opts)
+    }
+
+    func useLocal() {
+        do {
+            if !localExists { try localSave(Vault()) }
+            vault = try localOpen()
+            needsSetup = false
+        } catch { self.error = error.localizedDescription }
+    }
+
+    // Bỏ server, giữ vault trên máy
+    func goLocal() async {
+        guard !local, !merging else { return }
+        busy = true
+        defer { busy = false }
+        do {
+            var v = try await (vault.hosts.isEmpty && vault.keys.isEmpty) ? fetch(strict: false) : vault
+            if localExists { v.merge(try localOpen()) }
+            try localSave(v)
+            vault = try localOpen()
+            History.shared.add(false, tr("Đã đăng xuất", "Signed out"), email)
+            forget()
+            show(tr("Vault giờ chỉ lưu trên máy này", "Vault now lives on this device only"))
+        } catch { self.error = error.localizedDescription }
+    }
+
+    // Gộp vault máy lên server
+    private func goCloud() async -> Bool {
+        guard !merging else { return false }
+        merging = true
+        defer { merging = false }
+        do {
+            let old = try localOpen()
+            if await edit({ $0.merge(old) }), !local {
+                try FileManager.default.removeItem(at: localFile)
+                return true
+            }
+            if needsMaster { return false }
+        } catch { self.error = error.localizedDescription }
+        History.shared.add(true, tr("Không gộp được vault, đã đăng xuất", "Could not merge the vault, signed out"), email)
+        forget()
+        if let v = try? localOpen() { vault = v }
+        return false
+    }
+
+    func login(_ address: String) {
+        do { try Keychain.set("api", cleanApi(address)) } catch {
+            self.error = error.localizedDescription
+            return
+        }
         let url = URL(string: "\(apiBase)/api/v1/auth/google?redirect=kickterm://auth" + (isEn ? "%3Flang%3Den" : ""))!
         let s = ASWebAuthenticationSession(url: url, callbackURLScheme: "kickterm") { [weak self] cb, err in
             Task { @MainActor in self?.finishLogin(cb, err) }
@@ -67,13 +156,14 @@ final class Store: ObservableObject {
         UserDefaults.standard.set(mail, forKey: "email")
         try? FileManager.default.removeItem(at: cache)
         needsSetup = false
+        History.shared.add(false, tr("Đã đăng nhập", "Signed in"), mail)
         Task { await load() }
     }
 
     // Chỉ dùng 1 lần cho vault cũ khoá bằng master password
     func unlock(_ master: String) async {
         Keychain.set("master", master)
-        if await edit({ _ in }) {
+        if await localExists ? goCloud() : edit({ _ in }) {
             Keychain.delete("master")
             needsMaster = false
             needsSetup = false
@@ -92,21 +182,33 @@ final class Store: ObservableObject {
     }
 
     func logout() {
+        History.shared.add(false, tr("Đã đăng xuất", "Signed out"), email)
         sessions.values.forEach { $0.close() }
         sessions = [:]
+        vault = Vault()
+        forget()
+        if localExists { Task { await load() } }
+    }
+
+    private func forget() {
         Keychain.delete("session")
         Keychain.delete("master")
         Keychain.delete("vkey")
         UserDefaults.standard.removeObject(forKey: "email")
         try? FileManager.default.removeItem(at: cache)
         email = ""
-        vault = Vault()
-        needsSetup = true
+        migrate = false
+        needsMaster = false
+        needsSetup = !localExists
     }
 
     func load() async {
+        if !local, localExists {
+            _ = await goCloud()
+            return
+        }
         do {
-            vault = try await fetch(strict: false)
+            vault = try await local ? localOpen() : fetch(strict: false)
             if migrate { await edit { _ in } }
         } catch { self.error = error.localizedDescription }
     }
@@ -117,8 +219,14 @@ final class Store: ObservableObject {
         busy = true
         defer { busy = false }
         do {
-            var v = try await fetch(strict: true)
+            let here = local
+            var v = try await here ? localOpen() : fetch(strict: true)
             try change(&v)
+            if here {
+                try localSave(v)
+                vault = v
+                return true
+            }
             let snapshot = v
             let pass = try await vaultKey()
             let text = try await Task.detached { try Crypto.seal(snapshot, pass) }.value
@@ -157,7 +265,10 @@ final class Store: ObservableObject {
             needsSetup = true
             throw KickError(tr("Vault cũ khoá bằng master password, nhập một lần để chuyển", "Old vault is locked with a master password, enter it once to migrate"))
         }
-        let v = try await Task.detached { try Crypto.open(t, m) }.value
+        guard let v = try? await Task.detached(operation: { try Crypto.open(t, m) }).value else {
+            Keychain.delete("master")
+            throw KickError(tr("Sai master password", "Wrong master password"))
+        }
         migrate = true
         return v
     }
@@ -185,39 +296,22 @@ final class Store: ObservableObject {
         return (code, d)
     }
 
-    func chat(_ msgs: [[String: String]]) async throws -> String {
-        guard !vault.openrouterKey.isEmpty else { throw KickError(tr("Chưa có OpenRouter key, thêm trong Cài đặt", "No OpenRouter key, add one in Settings")) }
-        var r = URLRequest(url: URL(string: "https://openrouter.ai/api/v1/chat/completions")!, timeoutInterval: 120)
-        r.httpMethod = "POST"
-        r.setValue("Bearer \(vault.openrouterKey)", forHTTPHeaderField: "Authorization")
-        r.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        let body: [String: Any] = [
-            "model": vault.model.isEmpty ? defaultModel : vault.model,
-            "messages": msgs,
-        ]
-        r.httpBody = try JSONSerialization.data(withJSONObject: body)
-        let (d, _) = try await URLSession.shared.data(for: r)
-        let j = try? JSONSerialization.jsonObject(with: d) as? [String: Any]
-        guard let text = ((j?["choices"] as? [[String: Any]])?.first?["message"] as? [String: Any])?["content"] as? String else {
-            throw KickError(tr("AI lỗi: ", "AI error: ") + String(decoding: d.prefix(300), as: UTF8.self))
-        }
-        return text
-    }
-
-    func saveAI(key: String, model: String) async -> Bool {
-        let ok = await edit { v in
-            if !key.isEmpty { v.openrouterKey = key }
-            v.model = model.isEmpty ? defaultModel : model
-        }
-        if ok { show(tr("Đã lưu", "Saved")) }
-        return ok
-    }
-
     func saveServer(_ s: Server, replacing old: String?) async -> Bool {
-        await edit { v in
+        let ok = await edit { v in
             v.hosts.removeAll { $0.name == s.name || $0.name == old }
             v.hosts.append(s)
         }
+        if ok { History.shared.add(false, tr("Đã lưu máy chủ", "Host saved"), s.name) }
+        return ok
+    }
+
+    func deleteServer(_ name: String) async {
+        close(name)
+        if await edit({ v in v.hosts.removeAll { $0.name == name } }) { History.shared.add(false, tr("Đã xoá máy chủ", "Host deleted"), name) }
+    }
+
+    func deleteKey(_ name: String) async {
+        if await edit({ v in v.keys.removeAll { $0.name == name } }) { History.shared.add(false, tr("Đã xoá khoá", "Key deleted"), name) }
     }
 
     func saveKey(_ name: String, pub: String, pem: String?, isNew: Bool) async -> VaultKey? {
@@ -232,7 +326,10 @@ final class Store: ObservableObject {
         let ok = await edit { v in
             if let i = v.keys.firstIndex(where: { $0.name == name }) { v.keys[i] = k } else { v.keys.append(k) }
         }
-        if ok { show(tr("Đã lưu khoá", "Key saved")) }
+        if ok {
+            show(tr("Đã lưu khoá", "Key saved"))
+            History.shared.add(false, tr("Đã lưu khoá", "Key saved"), name)
+        }
         return ok ? k : nil
     }
 
@@ -263,7 +360,6 @@ final class Store: ObservableObject {
     func open(_ s: Server) {
         if let x = sessions[s.name], !x.ended, !x.failed { return }
         let x = Session(server: s, key: vault.keys.first { $0.name == s.key })
-        x.ai.store = self
         sessions[s.name] = x
     }
 

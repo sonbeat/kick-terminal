@@ -82,6 +82,24 @@ extension View {
     func kickBackground() -> some View {
         scrollContentBackground(.hidden).background(Theme.bg)
     }
+
+    func boxed() -> some View {
+        padding(12)
+            .background(Theme.card, in: RoundedRectangle(cornerRadius: 8))
+            .overlay(RoundedRectangle(cornerRadius: 8).stroke(Theme.border))
+    }
+}
+
+struct ErrorAlert: ViewModifier {
+    @EnvironmentObject var store: Store
+    var on = true
+    func body(content: Content) -> some View {
+        content.alert(tr("Lỗi", "Error"), isPresented: Binding(get: { on && store.error != nil }, set: { if !$0 { store.error = nil } })) {
+            Button("OK") {}
+        } message: {
+            Text(store.error ?? "")
+        }
+    }
 }
 
 @main
@@ -109,11 +127,13 @@ struct KickApp: App {
 }
 
 enum SheetKind: Identifiable {
-    case server(Server?), key(VaultKey?), settings
+    case server(Server?), key(VaultKey?), files(Server), history, settings
     var id: String {
         switch self {
         case .server(let s): "server-\(s?.name ?? "")"
         case .key(let k): "key-\(k?.name ?? "")"
+        case .files(let s): "files-\(s.name)"
+        case .history: "history"
         case .settings: "settings"
         }
     }
@@ -142,30 +162,28 @@ struct RootView: View {
                 switch kind {
                 case .server(let s): ServerForm(s)
                 case .key(let k): KeyForm(k)
+                case .files(let s): FilesScreen(server: s, key: store.vault.keys.first { $0.name == s.key })
+                case .history: HistoryScreen()
                 case .settings: AccountView()
                 }
             }
+            .modifier(ErrorAlert())
             .environmentObject(store)
             .preferredColorScheme(.dark)
         }
         .confirmationDialog(tr("Xoá máy chủ \(deleteServer?.name ?? "")?", "Delete host \(deleteServer?.name ?? "")?"), isPresented: Binding(get: { deleteServer != nil }, set: { if !$0 { deleteServer = nil } }), titleVisibility: .visible) {
             Button(tr("Xoá", "Delete"), role: .destructive) {
                 guard let d = deleteServer else { return }
-                store.close(d.name)
-                Task { await store.edit { v in v.hosts.removeAll { $0.name == d.name } } }
+                Task { await store.deleteServer(d.name) }
             }
         }
         .confirmationDialog(tr("Xoá khoá \(deleteKey?.name ?? "")? Máy chủ đang dùng khoá này sẽ không vào được.", "Delete key \(deleteKey?.name ?? "")? Hosts using it can no longer sign in."), isPresented: Binding(get: { deleteKey != nil }, set: { if !$0 { deleteKey = nil } }), titleVisibility: .visible) {
             Button(tr("Xoá khoá", "Delete key"), role: .destructive) {
                 guard let d = deleteKey else { return }
-                Task { await store.edit { v in v.keys.removeAll { $0.name == d.name } } }
+                Task { await store.deleteKey(d.name) }
             }
         }
-        .alert(tr("Lỗi", "Error"), isPresented: Binding(get: { store.error != nil }, set: { if !$0 { store.error = nil } })) {
-            Button("OK") {}
-        } message: {
-            Text(store.error ?? "")
-        }
+        .modifier(ErrorAlert(on: sheet == nil))
         .overlay {
             if store.busy { ProgressView().padding(20).background(Theme.muted, in: RoundedRectangle(cornerRadius: 12)) }
         }
@@ -186,6 +204,7 @@ struct RootView: View {
                             .tag(s.name)
                             .listRowBackground(Theme.card)
                             .contextMenu {
+                                Button("SFTP") { sheet = .files(s) }
                                 Button(tr("Sửa", "Edit")) { sheet = .server(s) }
                                 Button(tr("Xoá", "Delete"), role: .destructive) { deleteServer = s }
                             }
@@ -230,12 +249,15 @@ struct RootView: View {
                     Button { sheet = .settings } label: { Image(systemName: "gearshape") }
                 }
                 ToolbarItem {
+                    Button { sheet = .history } label: { Label(tr("Lịch sử", "History"), systemImage: "clock.arrow.circlepath") }
+                }
+                ToolbarItem {
                     Button { Task { await store.load() } } label: { Image(systemName: "arrow.triangle.2.circlepath") }
                 }
             }
         } detail: {
             if let name = selected, let s = store.sessions[name] {
-                TerminalScreen(session: s).id(ObjectIdentifier(s))
+                TerminalScreen(session: s, files: { sheet = .files(s.server) }).id(ObjectIdentifier(s))
             } else {
                 Text(tr("Chọn máy chủ để vào", "Pick a host to connect"))
                     .foregroundStyle(Theme.fgMuted)
@@ -287,12 +309,10 @@ struct TermView: NSViewRepresentable {
 struct TerminalScreen: View {
     @ObservedObject var session: Session
     @EnvironmentObject var store: Store
+    let files: () -> Void
 
     var body: some View {
-        VStack(spacing: 0) {
-            TermView(session: session)
-            AgentBar(ai: session.ai)
-        }
+        TermView(session: session)
         .background(Theme.bg)
         .overlay(alignment: .top) {
             if session.ended || !session.status.isEmpty {
@@ -313,113 +333,12 @@ struct TerminalScreen: View {
         #endif
         .toolbar {
             ToolbarItem {
-                Button {
-                    if session.ai.open { session.ai.close() } else { session.ai.open = true }
-                } label: { Image(systemName: "sparkles") }
-                    .keyboardShortcut("k", modifiers: [.command, .shift])
+                Button(action: files) { Label("SFTP", systemImage: "folder") }
             }
             ToolbarItem {
                 Button { store.close(session.server.name) } label: { Label(tr("Ngắt", "Disconnect"), systemImage: "xmark.circle") }
             }
         }
-    }
-}
-
-struct AgentBar: View {
-    @ObservedObject var ai: Agent
-    @State private var input = ""
-    @FocusState private var focused: Bool
-
-    var body: some View {
-        if ai.open { bar }
-    }
-
-    private var bar: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            if !ai.note.isEmpty {
-                Text(ai.note)
-                    .font(.callout)
-                    .foregroundStyle(ai.err ? Theme.danger : Color.primary)
-                    .textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            if let c = ai.cmd {
-                let red = Agent.danger(c)
-                Text(c)
-                    .font(.system(.callout, design: .monospaced))
-                    .textSelection(.enabled)
-                    .padding(.horizontal, 12).padding(.vertical, 10)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Theme.card, in: RoundedRectangle(cornerRadius: 8))
-                    .overlay(RoundedRectangle(cornerRadius: 8).stroke(red ? Theme.danger : Theme.border))
-                HStack(spacing: 8) {
-                    Button { ai.run(); focused = true } label: { Label(tr("Chạy", "Run"), systemImage: "return") }
-                        .buttonStyle(KickButton(danger: red, wide: false))
-                    Button(tr("Bỏ qua", "Skip")) { ai.cmd = nil; focused = true }
-                        .buttonStyle(GhostButton())
-                }
-            }
-            if !ai.idle {
-                HStack(spacing: 8) {
-                    ProgressView().controlSize(.small)
-                    Text(ai.busy ? tr("AI đang nghĩ…", "Thinking…") : tr("Đang chạy lệnh…", "Running…")).foregroundStyle(Theme.fgMuted)
-                    if ai.running {
-                        Button(tr("Dừng", "Stop")) { ai.stop() }.buttonStyle(GhostButton())
-                    }
-                }
-            }
-            if ai.msgs.isEmpty && !ai.busy {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        ForEach(recipes.indices, id: \.self) { i in
-                            Button { ai.say(recipe(i)); focused = true } label: {
-                                Label(recipes[i].name, systemImage: "arrow.down.to.line")
-                                    .font(.callout)
-                                    .padding(.horizontal, 14)
-                                    .frame(height: 34)
-                                    .background(Theme.card, in: Capsule())
-                                    .overlay(Capsule().stroke(Theme.border))
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
-                }
-            }
-            HStack(spacing: 8) {
-                Image(systemName: "sparkles").foregroundStyle(Theme.accent)
-                TextField(tr("Bảo AI làm gì, vd: cài docker", "Tell AI what to do, e.g. install docker"), text: $input)
-                    .textFieldStyle(.plain)
-                    .plain()
-                    .focused($focused)
-                    .onSubmit(submit)
-                    .padding(.horizontal, 12).padding(.vertical, 10)
-                    .background(Theme.card, in: RoundedRectangle(cornerRadius: 8))
-                    .overlay(RoundedRectangle(cornerRadius: 8).stroke(Theme.border))
-                Button { ai.close() } label: { Image(systemName: "xmark").frame(width: 36, height: 36) }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(Theme.fgMuted)
-            }
-        }
-        .padding(.horizontal, 16).padding(.vertical, 12)
-        .background(Theme.bg)
-        .overlay(alignment: .top) { Rectangle().fill(Theme.border).frame(height: 1) }
-        .onAppear { focused = true }
-        #if os(macOS)
-        .onExitCommand { if ai.running { ai.stop() } else { ai.close() } }
-        #endif
-    }
-
-    private func submit() {
-        let t = input.trimmed
-        if !t.isEmpty {
-            if ai.idle {
-                input = ""
-                ai.say(t)
-            }
-        } else if ai.cmd != nil {
-            ai.run()
-        }
-        focused = true
     }
 }
 
@@ -533,6 +452,21 @@ struct KeyForm: View {
     }
 }
 
+struct SyncForm: View {
+    @EnvironmentObject var store: Store
+    @State private var address = Keychain.get("api") ?? ""
+
+    var body: some View {
+        TextField("https://terminal.example.com", text: $address)
+            .textFieldStyle(.plain)
+            .plain()
+            .boxed()
+        Button(tr("Đăng nhập bằng Google", "Sign in with Google")) { store.login(address) }
+            .buttonStyle(KickButton())
+            .disabled(address.trimmed.isEmpty)
+    }
+}
+
 struct LoginView: View {
     @EnvironmentObject var store: Store
     @State private var master = ""
@@ -541,15 +475,19 @@ struct LoginView: View {
         VStack(spacing: 14) {
             Text("KICK").font(.largeTitle.weight(.heavy)).padding(.bottom, 12)
             if !store.needsMaster {
-                Button(tr("Đăng nhập bằng Google", "Sign in with Google")) { store.login() }.buttonStyle(KickButton())
+                Button(tr("Dùng trên máy này, không cần tài khoản", "Use on this device, no account")) { store.useLocal() }
+                    .buttonStyle(KickButton())
+                Text(tr("Đồng bộ nhiều máy qua server riêng", "Sync devices through your own server"))
+                    .font(.callout)
+                    .foregroundStyle(Theme.fgMuted)
+                    .padding(.top, 18)
+                SyncForm()
             } else {
                 Text(store.email).foregroundStyle(Theme.fgMuted)
                 Text(tr("Vault cũ: nhập master password một lần", "Old vault: enter the master password once")).foregroundStyle(Theme.fgMuted)
                 SecureField("Master password", text: $master)
                     .textFieldStyle(.plain)
-                    .padding(12)
-                    .background(Theme.card, in: RoundedRectangle(cornerRadius: 8))
-                    .overlay(RoundedRectangle(cornerRadius: 8).stroke(Theme.border))
+                    .boxed()
                     .onSubmit { Task { await store.unlock(master) } }
                 Button(tr("Mở vault", "Unlock vault")) { Task { await store.unlock(master) } }
                     .buttonStyle(KickButton())
@@ -572,13 +510,24 @@ struct AccountView: View {
     @Environment(\.dismiss) private var dismiss
     @AppStorage("lang") private var lang = defaultLang
     @State private var confirm = false
-    @State private var aiKey = ""
-    @State private var model = ""
+    @State private var stop = false
 
     var body: some View {
         NavigationStack {
             Form {
-                Section(tr("Tài khoản", "Account")) { Text(store.email) }
+                if store.local {
+                    Section(tr("Đồng bộ nhiều máy qua server riêng", "Sync devices through your own server")) { SyncForm() }
+                } else {
+                    Section(tr("Tài khoản", "Account")) {
+                        Text(verbatim: "\(store.email) · \(apiBase.replacingOccurrences(of: "https://", with: ""))")
+                        Button(tr("Chỉ lưu trên máy này", "Keep on this device only")) { stop = true }
+                            .confirmationDialog(tr("Ngừng đồng bộ trên máy này?", "Stop syncing this device?"), isPresented: $stop, titleVisibility: .visible) {
+                                Button(tr("Ngừng đồng bộ", "Stop syncing")) { Task { await store.goLocal() } }
+                            } message: {
+                                Text(tr("Giữ nguyên máy chủ và khoá trên máy này. Vault trên server vẫn còn.", "Hosts and keys stay on this device. The server vault stays."))
+                            }
+                    }
+                }
                 Section(tr("Ngôn ngữ", "Language")) {
                     Picker(tr("Ngôn ngữ", "Language"), selection: $lang) {
                         Text("Tiếng Việt").tag("vi")
@@ -587,14 +536,10 @@ struct AccountView: View {
                     .pickerStyle(.segmented)
                     .labelsHidden()
                 }
-                Section("AI (OpenRouter)") {
-                    SecureField(store.vault.openrouterKey.isEmpty ? "OpenRouter key" : tr("OpenRouter key (trống = giữ nguyên)", "OpenRouter key (empty = keep)"), text: $aiKey)
-                    TextField("Model", text: $model).plain()
-                    Button(tr("Lưu", "Save")) { Task { if await store.saveAI(key: aiKey, model: model) { aiKey = "" } } }
-                        .disabled(aiKey.isEmpty && model == store.vault.model)
-                }
-                Section {
-                    Button(tr("Đăng xuất", "Sign out"), role: .destructive) { confirm = true }
+                if !store.local {
+                    Section {
+                        Button(tr("Đăng xuất", "Sign out"), role: .destructive) { confirm = true }
+                    }
                 }
             }
             .formStyle(.grouped)
@@ -603,7 +548,6 @@ struct AccountView: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button(tr("Đóng", "Close")) { dismiss() } }
             }
-            .onAppear { model = store.vault.model.isEmpty ? defaultModel : store.vault.model }
             .confirmationDialog(tr("Đăng xuất khỏi máy này?", "Sign out on this device?"), isPresented: $confirm, titleVisibility: .visible) {
                 Button(tr("Đăng xuất", "Sign out"), role: .destructive) {
                     store.logout()

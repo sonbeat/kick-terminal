@@ -7,6 +7,16 @@ let defaultLang = Locale.preferredLanguages.first?.hasPrefix("vi") == false ? "e
 var isEn: Bool { (UserDefaults.standard.string(forKey: "lang") ?? defaultLang) == "en" }
 func tr(_ vi: String, _ en: String) -> String { isEn ? en : vi }
 
+let dataDir: URL = {
+    let d = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("KICK")
+    try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
+    return d
+}()
+
+extension StringProtocol {
+    var trimmed: String { trimmingCharacters(in: .whitespacesAndNewlines) }
+}
+
 struct KickError: LocalizedError {
     let msg: String
     init(_ m: String) { msg = m }
@@ -36,6 +46,40 @@ struct Vault: Codable {
     var keys: [VaultKey] = []
     var openrouterKey = ""
     var model = ""
+
+    // trùng tên thì giữ cả hai
+    mutating func merge(_ old: Vault) {
+        var names: [String: String] = [:]
+        for var k in old.keys {
+            let was = k.name
+            if !keys.contains(where: { $0.name == was && $0.privateKey == k.privateKey }) {
+                k.name = Vault.spare(was, keys.map { $0.name })
+                keys.append(k)
+            }
+            names[was] = k.name
+        }
+        for var h in old.hosts {
+            h.key = names[h.key] ?? h.key
+            if !hosts.contains(h) {
+                h.name = Vault.spare(h.name, hosts.map { $0.name })
+                hosts.append(h)
+            }
+        }
+        if openrouterKey.isEmpty {
+            openrouterKey = old.openrouterKey
+            model = old.model
+        }
+    }
+
+    private static func spare(_ name: String, _ used: [String]) -> String {
+        var n = name
+        var i = 2
+        while used.contains(n) {
+            n = "\(name)-\(i)"
+            i += 1
+        }
+        return n
+    }
 }
 
 // Cùng định dạng với kick CLI (Rust): PBKDF2-SHA256 600k + AES-256-GCM, data = nonce|ct|tag
