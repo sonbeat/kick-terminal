@@ -1383,7 +1383,7 @@ impl App {
     fn terminal(&mut self, ui: &mut Ui, r: Rect, i: usize) {
         let s = &mut self.tabs[i];
         if s.show_files && let Some(f) = &mut s.files {
-            let c = match f.show(ui, r, self.confirm.is_some()) {
+            let c = match f.show(ui, r, &s.name, self.confirm.is_some()) {
                 Some(sftp::Ask::Overwrite(op, n)) => {
                     Confirm::new(tr("Ghi đè?", "Overwrite?"), format!("{n} {}", tr("đã có trên máy chủ.", "already exists on the host.")), tr("Ghi đè", "Overwrite"), Act::Sftp(s.key(), op))
                 }

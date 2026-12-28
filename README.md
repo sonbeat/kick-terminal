@@ -49,7 +49,7 @@ cargo clean                              # xoá cache build khi xong
 
 Mở app → chọn chế độ → thêm host. Bấm thẻ host để chọn, bấm đúp, nút Connect hoặc Enter để vào, mỗi phiên 1 tab. Cài đặt: đổi theme (có Đen trắng) và màu chữ KICK trên icon (Desktop, Start, Taskbar). Ctrl+Tab đổi tab. Đang chọn chữ thì chuột phải để copy, không chọn thì chuột phải để dán. tmux bật chuột thì Shift+kéo để chọn chữ.
 
-SFTP: nút **SFTP** cạnh AI trong tab, hoặc chuột phải vào thẻ host. Kéo thả tệp vào để tải lên, bấm đúp tệp để tải xuống. Nhật ký chỉ lưu trên máy (`~/.kick/history.tsv`).
+SFTP: nút **SFTP** cạnh AI trong tab, hoặc chuột phải vào thẻ host. Trái là máy bạn, phải là máy chủ: kéo qua lại, bấm đúp hoặc chọn rồi bấm nút để truyền; kéo tệp từ ngoài vào cũng được. Nhật ký chỉ lưu trên máy (`~/.kick/history.tsv`).
 
 Linux cần trước: `sudo apt install libxkbcommon-dev libwayland-dev libdbus-1-dev`.
 

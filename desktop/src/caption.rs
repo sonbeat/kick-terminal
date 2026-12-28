@@ -72,6 +72,8 @@ mod win {
                     }
                     hit(hwnd, lp).map_or(r, |h| h as LRESULT)
                 }
+                // WM_MOUSELEAVE, bản thử bỏ qua
+                0x02A3 if std::env::var_os("KICK_TEST_OFFSCREEN").is_some() => 0,
                 WM_NCMOUSEMOVE => {
                     set_hover(max);
                     DefSubclassProc(hwnd, msg, wp, lp)
