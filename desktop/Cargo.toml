@@ -5,7 +5,7 @@ edition = "2024"
 
 [dependencies]
 kick = { path = "../cli" }
-eframe = "0.38"
+eframe = { version = "0.38", default-features = false, features = ["accesskit", "clipboard", "default_fonts", "glow", "links", "system_fonts", "wayland", "x11"] }
 egui-phosphor = { version = "0.15", features = ["regular", "fill"] }
 egui_extras = { version = "0.38", features = ["svg"] }
 alacritty_terminal = "0.26"

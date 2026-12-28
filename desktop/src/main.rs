@@ -1460,7 +1460,7 @@ fn kind(public: &str) -> String {
 }
 
 impl eframe::App for App {
-    fn on_exit(&mut self) {
+    fn on_exit(&mut self, _: Option<&eframe::glow::Context>) {
         self.end_all();
     }
 

@@ -1,6 +1,13 @@
 # KICK Terminal
 
-Thay Termius cho nội bộ KICK: SSH vào VPS bằng mật khẩu hoặc key, lưu VPS + key trong vault mã hoá, sync theo tài khoản Google, không mất phiên (tmux), hỏi AI.
+SSH client thay Termius: vào VPS bằng mật khẩu hoặc key, SFTP, vault mã hoá, không mất phiên (tmux), hỏi AI.
+
+Hai chế độ trong cùng một app, đổi qua lại trong Cài đặt (Windows + Linux, CLI):
+
+- **Chỉ trên máy này:** không cần tài khoản hay server. Vault mã hoá nằm ở `~/.kick/local.kick`, khoá mở nằm trong kho mật khẩu của hệ điều hành. Mất máy là mất vault.
+- **Đồng bộ nhiều máy:** tự dựng `server/`, nhập địa chỉ trong app rồi đăng nhập Google. Vault trên máy được gộp lên server.
+
+App Mac + iPhone hiện chỉ có chế độ đồng bộ, chưa có SFTP và Nhật ký.
 
 | Thư mục | Là gì |
 |---|---|
@@ -10,16 +17,16 @@ Thay Termius cho nội bộ KICK: SSH vào VPS bằng mật khẩu hoặc key, l
 | `apple/` | App SwiftUI cho macOS + iOS (SwiftTerm + Citadel) |
 | `assets/` | Logo, icon KICK |
 
-Vault mã hoá ngay trên máy (AES-256-GCM) bằng khoá server cấp riêng cho từng tài khoản Google (HMAC từ `VAULT_SECRET`), không cần master password. R2 chỉ thấy blob mã hoá; phải lộ cả R2 lẫn `VAULT_SECRET` mới đọc được vault. Vault cũ khoá bằng master password: nhập master một lần, app tự chuyển sang khoá tài khoản.
+Ở chế độ đồng bộ, vault mã hoá ngay trên máy (AES-256-GCM) bằng khoá server cấp riêng cho từng tài khoản Google (HMAC từ `VAULT_SECRET`), không cần master password. R2 chỉ thấy blob mã hoá; phải lộ cả R2 lẫn `VAULT_SECRET` mới đọc được vault. Vault cũ khoá bằng master password: nhập master một lần, app tự chuyển sang khoá tài khoản.
 
-## 1. Server (Litepod)
+## 1. Server (chỉ cần khi đồng bộ)
 
 1. Google Cloud Console → Credentials → OAuth client ID loại **Web application**, Authorized redirect URI: `https://terminal.kick.vn/api/v1/auth/google/callback`.
 2. Cloudflare R2: tạo bucket `kick-terminal`, API token quyền Object Read & Write chỉ cho bucket đó.
 3. Litepod: app mới, deploy từ git repo này, Dockerfile `./server/Dockerfile`, cổng `8080`, domain `terminal.kick.vn` (A record → IP Litepod). Env theo [server/.env.example](server/.env.example).
 4. Kiểm tra: `curl https://terminal.kick.vn/healthz` → `ok`.
 
-Đổi domain thì sửa `apiBase` trong [apple/Kick/Store.swift](apple/Kick/Store.swift) và mặc định trong [cli/src/vault.rs](cli/src/vault.rs) (hoặc đặt env `KICK_API`).
+Domain khác: nhập trong app, `kick login <server>`, hoặc env `KICK_API`. App Mac + iPhone thì sửa `apiBase` trong [apple/Kick/Store.swift](apple/Kick/Store.swift).
 
 | Biến | Ý nghĩa |
 |---|---|
@@ -40,13 +47,15 @@ cargo build --release -p kick-terminal   # ra target/release/kick-terminal.exe
 cargo clean                              # xoá cache build khi xong
 ```
 
-Mở app → Đăng nhập bằng Google → thêm host. Bấm thẻ host để chọn, bấm đúp, nút Connect hoặc Enter để vào, mỗi phiên 1 tab. Cài đặt: đổi theme (có Đen trắng) và màu chữ KICK trên icon (Desktop, Start, Taskbar). Ctrl+Tab đổi tab. Đang chọn chữ thì chuột phải để copy, không chọn thì chuột phải để dán. tmux bật chuột thì Shift+kéo để chọn chữ.
+Mở app → chọn chế độ → thêm host. Bấm thẻ host để chọn, bấm đúp, nút Connect hoặc Enter để vào, mỗi phiên 1 tab. Cài đặt: đổi theme (có Đen trắng) và màu chữ KICK trên icon (Desktop, Start, Taskbar). Ctrl+Tab đổi tab. Đang chọn chữ thì chuột phải để copy, không chọn thì chuột phải để dán. tmux bật chuột thì Shift+kéo để chọn chữ.
+
+SFTP: nút **SFTP** cạnh AI trong tab, hoặc chuột phải vào thẻ host. Kéo thả tệp vào để tải lên, bấm đúp tệp để tải xuống. Nhật ký chỉ lưu trên máy (`~/.kick/history.tsv`).
 
 Linux cần trước: `sudo apt install libxkbcommon-dev libwayland-dev libdbus-1-dev`.
 
-Kiểm UI không cần đăng nhập: `KICK_TEST_DEMO=hosts|keys|panel|key|login|unlock|ai|settings`, hoặc `KICK_TEST_DEMO=term KICK_TEST_SSH=user:pass@host:port` để vào thẳng 1 VPS.
+Kiểm UI không cần đăng nhập: `KICK_TEST_DEMO=hosts|keys|panel|key|newkey|log|local|login|unlock|ai|settings`, hoặc `KICK_TEST_DEMO=term|sftp KICK_TEST_SSH=user:pass@host:port` để vào thẳng 1 VPS. `KICK_HOME` đổi thư mục dữ liệu.
 
-CLI (tuỳ chọn): `cargo build --release -p kick`, rồi `kick login`, `kick`. Mỗi VPS có sẵn trong menu ▼ của Windows Terminal (`KICK · tên`). `kick help` xem hết lệnh: `keygen`, `import`, `push-key`, `ai`, `ai-key`, `accounts`.
+CLI (tuỳ chọn): `cargo build --release -p kick`, rồi `kick local` hoặc `kick login <server>`, `kick`. Mỗi VPS có sẵn trong menu ▼ của Windows Terminal (`KICK · tên`). `kick help` xem hết lệnh: `keygen`, `import`, `push-key`, `ai`, `ai-key`, `accounts`.
 
 AI: nhập OpenRouter key một lần (`kick ai-key` hoặc Cài đặt trong app), key nằm trong vault mã hoá, sync theo account.
 
