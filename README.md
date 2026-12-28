@@ -1,77 +1,186 @@
 # KICK Terminal
 
-SSH client thay Termius: vào VPS bằng mật khẩu hoặc key, SFTP, vault mã hoá, không mất phiên (tmux), hỏi AI.
+App SSH để vào và quản lý máy chủ (VPS) từ Windows, Linux, Mac và iPhone. [English below](#english).
 
-Hai chế độ trong cùng một app, đổi qua lại trong Cài đặt (Windows + Linux, CLI):
+- SSH bằng mật khẩu hoặc key, mỗi phiên một tab.
+- Rớt mạng, tắt app, tắt máy: việc trên máy chủ vẫn chạy nhờ tmux, vào lại là thấy tiếp.
+- SFTP hai cột: máy bạn bên trái, máy chủ bên phải, kéo thả để chép.
+- Máy chủ, mật khẩu, key nằm trong vault mã hoá (AES-256-GCM).
+- Nhật ký chỉ lưu trên máy bạn (`~/.kick/history.tsv`).
+- Claude điều khiển được app qua MCP, khi bạn cho phép.
 
-- **Chỉ trên máy này:** không cần tài khoản hay server. Vault mã hoá nằm ở `~/.kick/local.kick`, khoá mở nằm trong kho mật khẩu của hệ điều hành. Mất máy là mất vault.
-- **Đồng bộ nhiều máy:** tự dựng `server/`, nhập địa chỉ trong app rồi đăng nhập Google. Vault trên máy được gộp lên server.
+SFTP, Nhật ký và MCP hiện chỉ có trên Windows + Linux.
 
-App Mac + iPhone hiện chỉ có chế độ đồng bộ, chưa có SFTP và Nhật ký.
+## Cài đặt
 
-| Thư mục | Là gì |
-|---|---|
-| `server/` | Backend Go: đăng nhập Google, mỗi account 1 vault trên R2 |
-| `desktop/` | App Windows + Linux (Rust, egui + alacritty_terminal), giao diện kiểu Termius |
-| `cli/` | `kick` (Rust): lệnh dòng lệnh + thư viện vault/ssh dùng chung cho `desktop/` |
-| `apple/` | App SwiftUI cho macOS + iOS (SwiftTerm + Citadel) |
-| `assets/` | Logo, icon KICK |
+Chưa có bản tải sẵn: máy bạn sẽ tự build từ mã nguồn, một lệnh, lần đầu mất vài phút trở lên.
 
-Ở chế độ đồng bộ, vault mã hoá ngay trên máy (AES-256-GCM) bằng khoá server cấp riêng cho từng tài khoản Google (HMAC từ `VAULT_SECRET`), không cần master password. R2 chỉ thấy blob mã hoá; phải lộ cả R2 lẫn `VAULT_SECRET` mới đọc được vault. Vault cũ khoá bằng master password: nhập master một lần, app tự chuyển sang khoá tài khoản.
+### Windows
 
-## 1. Server (chỉ cần khi đồng bộ)
-
-1. Google Cloud Console → Credentials → OAuth client ID loại **Web application**, Authorized redirect URI: `https://terminal.kick.vn/api/v1/auth/google/callback`.
-2. Cloudflare R2: tạo bucket `kick-terminal`, API token quyền Object Read & Write chỉ cho bucket đó.
-3. Litepod: app mới, deploy từ git repo này, Dockerfile `./server/Dockerfile`, cổng `8080`, domain `terminal.kick.vn` (A record → IP Litepod). Env theo [server/.env.example](server/.env.example).
-4. Kiểm tra: `curl https://terminal.kick.vn/healthz` → `ok`.
-
-Domain khác: nhập trong app, `kick login <server>`, hoặc env `KICK_API`. App Mac + iPhone thì sửa `apiBase` trong [apple/Kick/Store.swift](apple/Kick/Store.swift).
-
-| Biến | Ý nghĩa |
-|---|---|
-| `WEB_URL` | Domain API, vd `https://terminal.kick.vn` |
-| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | OAuth client Web |
-| `SESSION_SECRET` | Ký token đăng nhập (≥32 ký tự). Đổi = mọi máy đăng nhập lại |
-| `ALLOWED_EMAILS` | Ai được vào: `a@x.com,@kick.vn`. Bỏ ai ra = thu hồi quyền ngay |
-| `OWNER_ADMIN` | Admin: `kick accounts` xem/xoá vault |
-| `VAULT_SECRET` | Sinh khoá vault từng tài khoản (≥32 ký tự). Mất hoặc đổi = không mở được vault cũ |
-| `R2_ENDPOINT`, `R2_BUCKET`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` | Nơi cất vault |
-
-Test: `cd server && go test ./...` (thêm `TEST_S3=127.0.0.1:9000` + `docker run -d -p 127.0.0.1:9000:8080 rclone/rclone serve s3 --auth-key minioadmin,minioadmin --addr :8080 /data` để chạy cả test vault).
-
-## 2. Windows + Linux
+1. Cài [Visual Studio Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/), tích **Desktop development with C++**.
+2. Cài Rust từ [rustup.rs](https://rustup.rs), rồi mở cửa sổ PowerShell **mới**.
+3. Chạy:
 
 ```powershell
-cargo build --release -p kick-terminal   # ra target/release/kick-terminal.exe
-cargo clean                              # xoá cache build khi xong
+cargo install --locked --git https://github.com/sonbeat/terminal kick-terminal
 ```
 
-Mở app → chọn chế độ → thêm host. Bấm thẻ host để chọn, bấm đúp, nút Connect hoặc Enter để vào, mỗi phiên 1 tab. Cài đặt: đổi theme (có Đen trắng) và màu chữ KICK trên icon (Desktop, Start, Taskbar). Ctrl+Tab đổi tab. Đang chọn chữ thì chuột phải để copy, không chọn thì chuột phải để dán. tmux bật chuột thì Shift+kéo để chọn chữ.
+App nằm ở `%USERPROFILE%\.cargo\bin\kick-terminal.exe`. Dán `%USERPROFILE%\.cargo\bin` vào thanh địa chỉ của File Explorer, chuột phải `kick-terminal.exe` → **Pin to Start**.
 
-SFTP: nút **SFTP** cạnh AI trong tab, hoặc chuột phải vào thẻ host. Trái là máy bạn, phải là máy chủ: kéo qua lại, bấm đúp hoặc chọn rồi bấm nút để truyền; kéo tệp từ ngoài vào cũng được. Nhật ký chỉ lưu trên máy (`~/.kick/history.tsv`).
+### Linux (Debian, Ubuntu)
 
-Linux cần trước: `sudo apt install libxkbcommon-dev libwayland-dev libdbus-1-dev`.
+```bash
+sudo apt install build-essential pkg-config libxkbcommon-dev libwayland-dev libdbus-1-dev
+curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh   # rồi mở terminal mới
+cargo install --locked --git https://github.com/sonbeat/terminal kick-terminal
+kick-terminal
+```
 
-Kiểm UI không cần đăng nhập: `KICK_TEST_DEMO=hosts|keys|panel|key|newkey|log|local|login|unlock|ai|settings`, hoặc `KICK_TEST_DEMO=term|sftp KICK_TEST_SSH=user:pass@host:port` để vào thẳng 1 VPS. `KICK_HOME` đổi thư mục dữ liệu.
+### Mac + iPhone
 
-CLI (tuỳ chọn): `cargo build --release -p kick`, rồi `kick local` hoặc `kick login <server>`, `kick`. Mỗi VPS có sẵn trong menu ▼ của Windows Terminal (`KICK · tên`). `kick help` xem hết lệnh: `keygen`, `import`, `push-key`, `ai`, `ai-key`, `accounts`.
-
-AI: nhập OpenRouter key một lần (`kick ai-key` hoặc Cài đặt trong app), key nằm trong vault mã hoá, sync theo account.
-
-## 3. Mac + iPhone
+Cần Xcode (App Store) và [Homebrew](https://brew.sh). App cần macOS 15 hoặc iOS 17 trở lên.
 
 ```bash
 brew install xcodegen
-cd apple && xcodegen && open Kick.xcodeproj
+git clone https://github.com/sonbeat/terminal
+cd terminal/apple && xcodegen && open Kick.xcodeproj
 ```
 
-Chọn Team (Signing & Capabilities) cho 2 target `Kick_macOS`, `Kick_iOS`, bấm Run. iPhone cắm cáp hoặc cùng Wi-Fi.
+Trong Xcode: chọn Team (Signing & Capabilities) cho cả hai target `Kick_macOS` và `Kick_iOS`, chọn máy, bấm **Run**. Tài khoản Apple miễn phí: app trên iPhone hết hạn sau 7 ngày, phải cài lại từ Xcode.
 
-## Không bao giờ mất phiên
+### Lệnh `kick` (tuỳ chọn)
 
-- Mỗi lần vào VPS, app tự chạy `tmux -u new -A -s kick` (escape-time 10ms) (thiếu tmux thì tự cài). Thoát app, tắt máy, rớt mạng: code trên VPS vẫn chạy. Vào lại là thấy tiếp, máy nào cũng được.
-- Mạng chập chờn: app ping 15–20s/lần, đứt là tự nối lại (1s, 2s, 4s… tối đa 20s).
-- iPhone: iOS cắt kết nối sau ~30s ở nền. Mở app là nối lại ngay, tmux giữ nguyên màn hình.
-- Chỉ ngắt khi bấm **Ngắt** (app) hoặc Ctrl+C lúc đang nối lại (CLI). Gõ `exit` hoặc `Ctrl+b d` cũng kết thúc phiên.
-- Trong tmux: `Ctrl+b c` mở cửa sổ mới, `Ctrl+b n` qua cửa sổ kế, cuộn bằng chuột/trackpad.
+```bash
+cargo install --locked --git https://github.com/sonbeat/terminal kick
+kick help
+```
+
+### Cập nhật, gỡ
+
+- Cập nhật: đóng app, chạy lại đúng lệnh cài và thêm `--force`.
+- Gỡ: `cargo uninstall kick-terminal` (và `cargo uninstall kick`).
+- Dữ liệu ở `~/.kick` (Windows: `%USERPROFILE%\.kick`) vẫn còn sau khi gỡ. **Nếu vault chỉ lưu trên máy, xoá thư mục này là mất vault vĩnh viễn.**
+
+## Mở lần đầu
+
+Trên Windows + Linux, chọn một trong hai, đổi lại được trong Cài đặt:
+
+- **Chỉ trên máy này:** không cần tài khoản hay server. Khoá mở vault nằm trong kho mật khẩu của hệ điều hành. Mất máy là mất vault.
+- **Đồng bộ nhiều máy:** cần [server riêng của bạn](#server-đồng-bộ-tự-dựng). Nhập địa chỉ server rồi đăng nhập Google.
+
+Sau đó thêm máy chủ, bấm đúp vào thẻ để vào. Chọn chữ rồi chuột phải để copy, không chọn thì chuột phải để dán. Trong tmux giữ Shift khi kéo để chọn chữ. Mỗi lần vào, app chạy tmux trên máy chủ, thiếu thì tự cài. Gõ `exit` để kết thúc phiên.
+
+## Cho Claude điều khiển (MCP)
+
+Windows + Linux. App phải đang mở.
+
+1. Trong app: **Cài đặt → Claude**, bật **Cho phép Claude điều khiển**.
+2. **Claude Code:** copy lệnh hiện ở đó, chạy trong terminal. Lệnh có dạng:
+
+   ```bash
+   claude mcp add --scope user kick-terminal "<đường dẫn tới kick-terminal.exe>" mcp
+   ```
+
+3. **Claude Desktop:** Settings → Developer → Edit Config, dán đoạn JSON hiện trong app vào `claude_desktop_config.json`, rồi khởi động lại Claude Desktop.
+
+Claude có các công cụ: `list_hosts`, `open_terminal`, `read_screen`, `send_text`, `run_command`, `list_files`, `upload`, `download`.
+
+- App không đưa mật khẩu hay khoá riêng cho Claude. Nhưng Claude đọc được những gì hiện trên màn hình và trong tệp nó mở.
+- Claude mở terminal, gõ, chạy lệnh, xem thư mục hay chép tệp đều được ghi vào Nhật ký.
+- Lệnh trông nguy hiểm (`rm -r`, `mkfs`, `reboot`, `drop database`…) phải chờ bạn bấm đồng ý trong app. Đây là dây an toàn, không phải hàng rào: app chỉ nhận ra các mẫu quen, lệnh viết khác đi có thể lọt.
+- Tắt công tắc là Claude mất quyền ngay.
+
+## Server đồng bộ (tự dựng)
+
+Chỉ cần khi muốn đồng bộ nhiều máy. Thay `https://terminal.example.com` bằng domain của bạn.
+
+1. Google Cloud Console → Credentials → OAuth client ID loại **Web application**, Authorized redirect URI: `https://terminal.example.com/api/v1/auth/google/callback`.
+2. Cloudflare R2: tạo bucket `kick-terminal`, API token quyền Object Read & Write chỉ cho bucket đó.
+3. Chép [server/.env.example](server/.env.example) thành `server/.env` và điền, nhớ đổi cả `WEB_URL` và `ALLOWED_EMAILS` có sẵn trong mẫu. Từ thư mục gốc của repo:
+
+   ```bash
+   docker build -f server/Dockerfile -t kick-server .
+   docker run -d --restart unless-stopped --env-file server/.env -p 127.0.0.1:8080:8080 kick-server
+   ```
+
+   Đặt reverse proxy có HTTPS (Caddy, nginx, Cloudflare Tunnel…) trỏ domain vào cổng `8080`.
+4. Kiểm tra: `curl https://terminal.example.com/healthz` → `ok`.
+
+| Biến | Ý nghĩa |
+|---|---|
+| `WEB_URL` | Địa chỉ công khai, vd `https://terminal.example.com` |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | OAuth client ở bước 1 |
+| `SESSION_SECRET` | Ký token đăng nhập (≥32 ký tự). Đổi = mọi máy đăng nhập lại |
+| `ALLOWED_EMAILS` | Ai được vào: `a@example.com,@example.com`. Trống = chỉ admin |
+| `OWNER_ADMIN` | Email admin: `kick accounts` để xem, xoá vault |
+| `VAULT_SECRET` | Sinh khoá vault từng tài khoản (≥32 ký tự). Mất hoặc đổi = không mở được vault cũ |
+| `R2_ENDPOINT`, `R2_BUCKET`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` | Nơi cất vault |
+
+Vault được mã hoá ngay trên máy (AES-256-GCM) bằng khoá server cấp riêng cho từng tài khoản (HMAC từ `VAULT_SECRET`): ai nắm cả server (nơi cất vault lẫn `VAULT_SECRET`) thì đọc được vault, nên chỉ dùng server bạn tin.
+
+App Mac + iPhone: sửa `apiBase` trong [apple/Kick/Store.swift](apple/Kick/Store.swift) thành domain của bạn trước khi build.
+
+## Giới hạn hiện tại
+
+- App chấp nhận mọi SSH host key mà không cảnh báo. Trên mạng lạ, máy chủ giả có thể lấy được mật khẩu: nên đăng nhập bằng key.
+- Bản Mac + iPhone còn mới, ít tính năng được kiểm hơn Windows.
+
+## Phát triển
+
+| Thư mục | Là gì |
+|---|---|
+| `desktop/` | App Windows + Linux (Rust, egui, alacritty_terminal) |
+| `cli/` | Lệnh `kick` + thư viện vault/SSH dùng chung |
+| `apple/` | App SwiftUI cho macOS + iOS (SwiftTerm, Citadel) |
+| `server/` | Server đồng bộ (Go) |
+
+```bash
+cargo run --release -p kick-terminal
+cargo test
+cd server && go test ./...
+```
+
+Chạy cả test vault của server: `docker run -d -p 127.0.0.1:9000:8080 rclone/rclone serve s3 --auth-key minioadmin,minioadmin --addr :8080 /data`, rồi đặt `TEST_S3=127.0.0.1:9000` khi chạy `go test`.
+
+Xem giao diện không cần đăng nhập: `KICK_TEST_DEMO=hosts|keys|panel|key|newkey|log|local|login|unlock|settings`, hoặc `KICK_TEST_DEMO=term|sftp KICK_TEST_SSH=user:pass@host:port`. `KICK_HOME` đổi thư mục dữ liệu.
+
+## English
+
+SSH client for Windows, Linux, Mac and iPhone: password or key login, tabs, sessions that survive disconnects (tmux), an encrypted vault. Windows + Linux also have two-column SFTP, a history kept on the device only, and Claude control over MCP. The app has an English interface.
+
+There is no ready-made download yet; you build it with one command.
+
+**Windows:** install [Visual Studio Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/) with **Desktop development with C++**, then Rust from [rustup.rs](https://rustup.rs), open a new PowerShell window and run:
+
+```powershell
+cargo install --locked --git https://github.com/sonbeat/terminal kick-terminal
+```
+
+The app is `%USERPROFILE%\.cargo\bin\kick-terminal.exe`; right-click it → **Pin to Start**.
+
+**Linux (Debian, Ubuntu):** install Rust from [rustup.rs](https://rustup.rs), then:
+
+```bash
+sudo apt install build-essential pkg-config libxkbcommon-dev libwayland-dev libdbus-1-dev
+cargo install --locked --git https://github.com/sonbeat/terminal kick-terminal
+```
+
+**Mac + iPhone** (Xcode, macOS 15+ / iOS 17+):
+
+```bash
+brew install xcodegen
+git clone https://github.com/sonbeat/terminal
+cd terminal/apple && xcodegen && open Kick.xcodeproj
+```
+
+Choose your Team for both targets (`Kick_macOS`, `Kick_iOS`) and press Run. With a free Apple account the iPhone app must be re-installed after 7 days.
+
+**Optional CLI:** `cargo install --locked --git https://github.com/sonbeat/terminal kick`
+
+**Update:** close the app and run the same command with `--force`. **Uninstall:** `cargo uninstall kick-terminal`. Data stays in `~/.kick`; deleting it destroys a device-only vault for good.
+
+**First run:** keep the vault on this device only, or sync through your own server ([setup steps above](#server-đồng-bộ-tự-dựng)). Whoever controls that whole server can read the vaults on it.
+
+**Claude (MCP), Windows + Linux:** Settings → Claude, turn on the switch, then run the command shown there (Claude Code) or paste the JSON into `claude_desktop_config.json` (Claude Desktop). The app must be open. Claude never receives passwords or private keys from the app. Commands that look destructive wait for your click: a seat belt, not a fence.
+
+**Limits:** the app accepts any SSH host key without warning, so prefer key login on untrusted networks. The Mac + iPhone app is new and less tested.
