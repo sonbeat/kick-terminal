@@ -3,6 +3,7 @@ mod agent;
 mod caption;
 mod icon;
 mod log;
+mod sftp;
 mod term;
 mod theme;
 mod ui;
@@ -57,6 +58,7 @@ enum Act {
     DelHost(String),
     DelKey(String),
     ClearLog,
+    Sftp(Id, sftp::Op),
     Logout,
 }
 
@@ -72,6 +74,7 @@ enum Ai {
 #[derive(Clone, Copy)]
 enum CardHit {
     Open,
+    Files,
     Edit,
     Delete,
 }
@@ -180,13 +183,16 @@ impl App {
                 self.log(true, tr("Mất kết nối", "Connection lost"), "vps-sg · đứt kết nối");
                 self.log(false, tr("Đã lưu khoá", "Key saved"), "sonbeat-pc");
             }
-            "term" => {
+            "term" | "sftp" => {
                 let spec = std::env::var("KICK_TEST_SSH").unwrap_or_default();
                 let (cred, addr) = spec.rsplit_once('@').unwrap_or(("root:", &spec));
                 let (user, password) = cred.split_once(':').unwrap_or((cred, ""));
                 let (h, port) = addr.rsplit_once(':').map(|(h, p)| (h, p.parse().unwrap_or(22))).unwrap_or((addr, 22));
                 self.vault.hosts.push(Host { name: "test".into(), host: h.into(), port, user: user.into(), password: password.into(), tmux: true, ..Default::default() });
                 self.connect("test");
+                if page == "sftp" {
+                    self.toggle_files(0);
+                }
                 if let Ok(c) = std::env::var("KICK_TEST_AI") {
                     self.tabs[0].ai = Some(Agent { note: tr("Kiểm tra hệ điều hành trước.", "Check the OS first.").into(), cmd: Some(c), ..Default::default() });
                 }
@@ -213,6 +219,9 @@ impl App {
     fn track(&mut self) {
         let mut out = vec![];
         for s in &mut self.tabs {
+            if let Some(f) = &s.files {
+                out.extend(f.events().into_iter().map(|(bad, what, on)| (bad, what, format!("{} · {on}", s.name))));
+            }
             let st = s.state();
             if std::mem::discriminant(&st) == std::mem::discriminant(&s.seen) {
                 continue;
@@ -293,15 +302,30 @@ impl App {
         }
     }
 
+    fn host_key(&mut self, name: &str) -> Option<(Host, Option<vault::Key>)> {
+        let h = self.vault.hosts.iter().find(|h| h.name == name).cloned()?;
+        let k = self.vault.keys.iter().find(|k| k.name == h.key).cloned();
+        if k.is_none() && !h.key.is_empty() {
+            self.toast(format!("{} {}", tr("Không có khoá", "Missing key"), h.key), true);
+            return None;
+        }
+        Some((h, k))
+    }
+
+    fn toggle_files(&mut self, i: usize) {
+        if self.tabs[i].files.is_none() {
+            let Some((h, k)) = self.host_key(&self.tabs[i].name.clone()) else { return };
+            self.tabs[i].files = Some(sftp::Files::open(self.rt.handle(), &self.ctx, h, k));
+        }
+        let s = &mut self.tabs[i];
+        s.show_files = !s.show_files;
+        if !s.show_files {
+            s.focus(&self.ctx);
+        }
+    }
+
     fn connect(&mut self, name: &str) {
-        let Some(h) = self.vault.hosts.iter().find(|h| h.name == name).cloned() else { return };
-        let k = match h.key.as_str() {
-            "" => None,
-            kn => match self.vault.keys.iter().find(|k| k.name == kn) {
-                Some(k) => Some(k.clone()),
-                None => return self.toast(format!("{} {kn}", tr("Không có khoá", "Missing key")), true),
-            },
-        };
+        let Some((h, k)) = self.host_key(name) else { return };
         self.next_id += 1;
         let s = Session::open(self.rt.handle(), &self.ctx, h, k, self.next_id);
         s.focus(&self.ctx);
@@ -369,6 +393,11 @@ impl App {
                 self.panel = None;
                 self.edit(tr("Đã xoá khoá", "Key deleted"), n.clone(), move |v| Ok(v.keys.retain(|k| k.name != n)));
             }
+            Act::Sftp(id, op) => {
+                if let Some(f) = self.tabs.iter_mut().find(|s| s.key() == id).and_then(|s| s.files.as_mut()) {
+                    f.send(op);
+                }
+            }
             Act::ClearLog => {
                 log::clear();
                 self.log.clear();
@@ -407,7 +436,7 @@ impl App {
         let tab_h = 32.0;
         let y = r.center().y + 2.0 - tab_h / 2.0;
         let n = self.tabs.len();
-        let space = r.width() - NAV_W - 140.0 - 140.0;
+        let space = r.width() - NAV_W - 140.0 - 230.0;
         let tw = if n == 0 { 180.0 } else { (space / n as f32).clamp(90.0, 200.0) };
         let mut close = None;
         let tab = |rect: Rect, active: bool, hovered: bool| {
@@ -482,6 +511,14 @@ impl App {
             p.text(ar.center(), Align2::CENTER_CENTER, format!("{}  AI", ic::SPARKLE), medium(13.0), if on { pal().accent_soft } else { pal().text_soft.lerp_to_gamma(pal().text, t) });
             if resp.clicked() {
                 self.toggle_ai(a);
+            }
+            let fr = Rect::from_min_size(ar.min - vec2(88.0, 0.0), vec2(84.0, ar.height()));
+            let resp = ui.interact(fr, Id::unique("tab_sftp"), Sense::click());
+            let t = hot(resp.hovered());
+            p.rect_filled(fr, 7, pal().hover.gamma_multiply(t));
+            p.text(fr.center(), Align2::CENTER_CENTER, format!("{}  SFTP", ic::FOLDER_OPEN), medium(13.0), if self.tabs[a].show_files { pal().accent_soft } else { pal().text_soft.lerp_to_gamma(pal().text, t) });
+            if resp.clicked() {
+                self.toggle_files(a);
             }
         }
         if let Some(i) = close {
@@ -667,7 +704,10 @@ impl App {
                 on(self, i, hh);
             }
             resp.context_menu(|ui| {
-                for (label, hit) in [(if connect { tr("Kết nối", "Connect") } else { tr("Mở", "Open") }, CardHit::Open), (tr("Sửa", "Edit"), CardHit::Edit), (tr("Xoá", "Delete"), CardHit::Delete)] {
+                for (label, hit) in [(if connect { tr("Kết nối", "Connect") } else { tr("Mở", "Open") }, CardHit::Open), ("SFTP", CardHit::Files), (tr("Sửa", "Edit"), CardHit::Edit), (tr("Xoá", "Delete"), CardHit::Delete)] {
+                    if !connect && matches!(hit, CardHit::Files) {
+                        continue;
+                    }
                     if ui.button(label).clicked() {
                         on(self, i, hit);
                         ui.close();
@@ -712,6 +752,13 @@ impl App {
                 let name = names[i].clone();
                 match hit {
                     CardHit::Open => app.connect(&name),
+                    CardHit::Files => {
+                        let n = app.tabs.len();
+                        app.connect(&name);
+                        if app.tabs.len() > n {
+                            app.toggle_files(n);
+                        }
+                    }
                     CardHit::Edit => app.open_host(app.vault.hosts.iter().find(|h| h.name == name).cloned()),
                     CardHit::Delete => app.confirm = Some(del_host(name)),
                 }
@@ -747,6 +794,7 @@ impl App {
     fn history(&mut self, ui: &mut Ui) {
         ui.horizontal(|ui| {
             ui::field_w(ui, &mut self.log_q, tr("Tìm máy chủ, khoá, thao tác…", "Search hosts, keys, actions…"), false, (ui.available_width() - 150.0).max(120.0));
+            ui.add_space(8.0);
             if button(ui, &format!("{}  {}", ic::TRASH, tr("Xoá nhật ký", "Clear")), Kind::Ghost).clicked() && !self.log.is_empty() {
                 self.confirm = Some(Confirm::new(tr("Xoá nhật ký?", "Clear history?"), tr("Xoá toàn bộ lịch sử trên máy này.", "Removes all history on this device."), tr("Xoá", "Delete"), Act::ClearLog));
             }
@@ -1281,6 +1329,22 @@ impl App {
     }
 
     fn terminal(&mut self, ui: &mut Ui, r: Rect, i: usize) {
+        let s = &mut self.tabs[i];
+        if s.show_files && let Some(f) = &mut s.files {
+            let c = match f.show(ui, r, self.confirm.is_some()) {
+                Some(sftp::Ask::Overwrite(op, n)) => {
+                    Confirm::new(tr("Ghi đè?", "Overwrite?"), format!("{n} {}", tr("đã có trên máy chủ.", "already exists on the host.")), tr("Ghi đè", "Overwrite"), Act::Sftp(s.key(), op))
+                }
+                Some(sftp::Ask::Delete(op, n, dir)) => {
+                    let body = if dir { format!("{} {n}", tr("Xoá cả thư mục và mọi thứ bên trong, không lấy lại được. Gõ lại tên:", "Deletes the folder and everything in it, permanently. Type its name:")) } else { format!("{} {n} {}", tr("Xoá", "Delete"), tr("khỏi máy chủ, không lấy lại được.", "from the host, permanently.")) };
+                    let c = Confirm::new(tr("Xoá trên máy chủ?", "Delete on host?"), body, tr("Xoá", "Delete"), Act::Sftp(s.key(), op));
+                    if dir { c.typed(&n) } else { c }
+                }
+                None => return,
+            };
+            self.confirm = Some(c);
+            return;
+        }
         if ui.ctx().input_mut(|x| x.consume_key(Modifiers::CTRL | Modifiers::SHIFT, Key::K)) {
             self.toggle_ai(i);
         }
