@@ -11,8 +11,6 @@ pub const ITER: u32 = 1_000;
 pub fn need_master() -> &'static str {
     tr("vault cũ khoá bằng master password, nhập một lần để chuyển sang khoá tài khoản", "old vault is locked with a master password, enter it once to switch to the account key")
 }
-pub const DEFAULT_MODEL: &str = "anthropic/claude-sonnet-5.5";
-
 #[derive(Serialize, Deserialize, Default, Clone)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Vault {
@@ -153,25 +151,6 @@ pub fn logout() {
     std::fs::remove_file(dir().join("vault.kick")).ok();
 }
 
-pub fn ask(v: &Vault, q: &str) -> Result<String> {
-    chat(v, &[("system".into(), "You are a Linux/VPS terminal assistant. Reply in the language of the question, very short. Put runnable commands in a ```bash``` block.".into()), ("user".into(), q.into())])
-}
-
-/// Hội thoại OpenRouter: [(role, content)]
-pub fn chat(v: &Vault, msgs: &[(String, String)]) -> Result<String> {
-    if v.openrouter_key.is_empty() {
-        bail!(tr("chưa có OpenRouter key", "no OpenRouter key"));
-    }
-    let messages: Vec<_> = msgs.iter().map(|(r, c)| serde_json::json!({"role": r, "content": c})).collect();
-    let body = serde_json::json!({"model": if v.model.is_empty() { DEFAULT_MODEL } else { &v.model }, "messages": messages});
-    let r: serde_json::Value = ureq::post("https://openrouter.ai/api/v1/chat/completions")
-        .header("Authorization", &format!("Bearer {}", v.openrouter_key))
-        .send_json(body)?
-        .body_mut()
-        .read_json()?;
-    r["choices"][0]["message"]["content"].as_str().map(String::from).ok_or_else(|| anyhow!("{}: {r}", tr("AI lỗi", "AI error")))
-}
-
 pub fn saved_api() -> String {
     std::env::var("KICK_API").or_else(|_| std::fs::read_to_string(dir().join("api"))).unwrap_or_default().trim().trim_end_matches('/').to_string()
 }
@@ -194,6 +173,11 @@ fn clean_api(url: &str) -> Result<String> {
 
 pub fn set_api(url: &str) -> Result<()> {
     Ok(std::fs::write(dir().join("api"), clean_api(url)?)?)
+}
+
+/// 256 bit ngẫu nhiên
+pub fn random() -> String {
+    B64.encode(rand::random::<[u8; 32]>())
 }
 
 fn local_file() -> PathBuf {
@@ -219,7 +203,7 @@ fn local_save(v: &Vault) -> Result<()> {
         Some(k) => k,
         None if local_file().exists() => return local_open().map(|_| ()),
         None => {
-            let k = B64.encode(rand::random::<[u8; 32]>());
+            let k = random();
             set_secret("lkey", &k)?;
             k
         }

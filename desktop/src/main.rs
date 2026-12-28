@@ -1,8 +1,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
-mod agent;
 mod caption;
 mod icon;
 mod log;
+mod mcp;
 mod sftp;
 mod term;
 mod theme;
@@ -12,7 +12,6 @@ use eframe::egui::*;
 use egui_phosphor::regular as ic;
 use kick::ssh;
 use kick::vault::{self, Host, Vault};
-use agent::Agent;
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant};
@@ -28,7 +27,6 @@ const PANEL_W: f32 = 380.0;
 enum Page {
     Hosts,
     Keys,
-    Ai,
     Log,
     Settings,
 }
@@ -44,8 +42,6 @@ enum Stage {
 enum Done {
     Vault(Vault, Option<(&'static str, String)>),
     Email(String),
-    Answer(String),
-    Agent(Id, Result<String, String>),
     Msg(&'static str),
 }
 
@@ -60,16 +56,8 @@ enum Act {
     ClearLog,
     Local,
     Sftp(Id, sftp::Op),
+    Claude(mcp::Req),
     Logout,
-}
-
-enum Ai {
-    Send,
-    Run,
-    Skip,
-    Stop,
-    Close,
-    Quick(usize),
 }
 
 #[derive(Clone, Copy)]
@@ -99,10 +87,7 @@ struct App {
     toast: Option<(String, bool, Instant)>,
     master: String,
     err: String,
-    question: String,
-    answer: String,
-    ai_key: String,
-    model: String,
+    mcp: Option<mcp::Server>,
     was_focused: bool,
     test_typed: bool,
     icon: usize,
@@ -141,16 +126,16 @@ impl App {
             toast: None,
             master: String::new(),
             err: String::new(),
-            question: String::new(),
-            answer: String::new(),
-            ai_key: String::new(),
-            model: String::new(),
+            mcp: None,
             was_focused: true,
             test_typed: false,
             icon,
             log: log::load(),
             log_q: String::new(),
         };
+        if mcp::enabled() {
+            app.mcp_toggle(true);
+        }
         match std::env::var("KICK_TEST_DEMO").as_deref() {
             Ok(page) => app.demo(page),
             _ if app.stage == Stage::Main => app.job(|| Ok(Done::Vault(vault::load()?, None))),
@@ -159,7 +144,7 @@ impl App {
         app
     }
 
-    // Chụp kiểm tra UI không cần đăng nhập: KICK_TEST_DEMO=hosts|keys|panel|login|ai
+    // Chụp kiểm tra UI không cần đăng nhập: KICK_TEST_DEMO=hosts|keys|panel|login
     fn demo(&mut self, page: &str) {
         let host = |n: &str, u: &str| Host { name: n.into(), host: format!("{n}.kick.vn"), port: 22, user: u.into(), tmux: true, ..Default::default() };
         self.vault.hosts = vec![host("vps-sg", "root"), host("kick-link-api", "deploy"), host("litepod", "root"), host("dua", "ubuntu")];
@@ -183,7 +168,6 @@ impl App {
                 self.page = Page::Settings;
             }
             "unlock" => self.stage = Stage::Unlock,
-            "ai" => self.page = Page::Ai,
             "settings" => self.page = Page::Settings,
             "log" => {
                 self.page = Page::Log;
@@ -201,9 +185,6 @@ impl App {
                 self.connect("test");
                 if page == "sftp" {
                     self.toggle_files(0);
-                }
-                if let Ok(c) = std::env::var("KICK_TEST_AI") {
-                    self.tabs[0].ai = Some(Agent { note: tr("Kiểm tra hệ điều hành trước.", "Check the OS first.").into(), cmd: Some(c), ..Default::default() });
                 }
             }
             _ => {}
@@ -269,7 +250,6 @@ impl App {
             self.busy = self.busy.saturating_sub(1);
             match r {
                 Ok(Done::Vault(v, msg)) => {
-                    self.model = v.model.clone();
                     self.vault = v;
                     if self.stage != Stage::Main {
                         self.stage = Stage::Main;
@@ -286,13 +266,6 @@ impl App {
                     self.email = Some(e);
                     self.stage = Stage::Waiting;
                     self.job(|| Ok(Done::Vault(vault::go_cloud()?, None)));
-                }
-                Ok(Done::Answer(a)) => self.answer = a,
-                Ok(Done::Agent(id, r)) => {
-                    if let Some(a) = self.tabs.iter_mut().find(|s| s.key() == id).and_then(|s| s.ai.as_mut()) {
-                        a.reply(r);
-                        a.focus = true;
-                    }
                 }
                 Ok(Done::Msg(m)) => self.toast(m, false),
                 Err(e) if e.contains(vault::need_master()) => self.stage = Stage::Unlock,
@@ -407,6 +380,7 @@ impl App {
                     f.send(op);
                 }
             }
+            Act::Claude(r) => self.mcp_call(r, true),
             Act::Local => {
                 let v = self.vault.clone();
                 self.email = None;
@@ -517,16 +491,7 @@ impl App {
             }
         }
         if let Some(a) = self.active.filter(|_| main) {
-            let ar = Rect::from_min_size(pos2(r.right() - 138.0 - 76.0, y + 3.0), vec2(68.0, tab_h - 6.0));
-            let resp = ui.interact(ar, Id::unique("tab_ai"), Sense::click());
-            let on = self.tabs[a].ai.is_some();
-            let t = hot(resp.hovered());
-            p.rect_filled(ar, 7, pal().hover.gamma_multiply(t));
-            p.text(ar.center(), Align2::CENTER_CENTER, format!("{}  AI", ic::SPARKLE), medium(13.0), if on { pal().accent_soft } else { pal().text_soft.lerp_to_gamma(pal().text, t) });
-            if resp.clicked() {
-                self.toggle_ai(a);
-            }
-            let fr = Rect::from_min_size(ar.min - vec2(88.0, 0.0), vec2(84.0, ar.height()));
+            let fr = Rect::from_min_size(pos2(r.right() - 138.0 - 92.0, y + 3.0), vec2(84.0, tab_h - 6.0));
             let resp = ui.interact(fr, Id::unique("tab_sftp"), Sense::click());
             let t = hot(resp.hovered());
             p.rect_filled(fr, 7, pal().hover.gamma_multiply(t));
@@ -642,7 +607,7 @@ impl App {
     fn nav(&mut self, ui: &mut Ui, r: Rect) {
         let p = ui.painter().clone();
         p.rect_filled(r, 0, pal().workspace);
-        let items = [(Page::Hosts, ic::HARD_DRIVES, tr("Máy chủ", "Hosts")), (Page::Keys, ic::KEY, tr("Khoá SSH", "Keychain")), (Page::Ai, ic::SPARKLE, "AI"), (Page::Log, ic::CLOCK_COUNTER_CLOCKWISE, tr("Nhật ký", "History")), (Page::Settings, ic::GEAR_SIX, tr("Cài đặt", "Settings"))];
+        let items = [(Page::Hosts, ic::HARD_DRIVES, tr("Máy chủ", "Hosts")), (Page::Keys, ic::KEY, tr("Khoá SSH", "Keychain")), (Page::Log, ic::CLOCK_COUNTER_CLOCKWISE, tr("Nhật ký", "History")), (Page::Settings, ic::GEAR_SIX, tr("Cài đặt", "Settings"))];
         let row = |k: f32| Rect::from_min_size(pos2(r.left() + 10.0, r.top() + 24.0 + k * 44.0), vec2(r.width() - 20.0, 40.0));
         let cur = items.iter().position(|x| x.0 == self.page).unwrap_or(0);
         let y = cur as f32;
@@ -863,40 +828,6 @@ impl App {
         });
     }
 
-    fn ai(&mut self, ui: &mut Ui) {
-        ui.label(RichText::new("AI").font(semibold(20.0)));
-        ui.add_space(14.0);
-        if self.vault.openrouter_key.is_empty() {
-            ui.label(RichText::new(tr("Chưa có OpenRouter key", "No OpenRouter key")).color(pal().muted));
-            ui.add_space(10.0);
-            if button(ui, tr("Mở Cài đặt", "Open Settings"), Kind::Ghost).clicked() {
-                self.page = Page::Settings;
-            }
-            return;
-        }
-        let resp = ui::area(ui, &mut self.question, tr("Hỏi lệnh Linux, lỗi VPS…  (Ctrl+Enter để gửi)", "Ask about Linux commands, VPS errors…  (Ctrl+Enter to send)"), 4, false);
-        ui.add_space(12.0);
-        let send = resp.has_focus() && ui.input(|i| i.modifiers.command && i.key_pressed(Key::Enter));
-        ui.horizontal(|ui| {
-            if (button(ui, if self.busy > 0 { tr("Đang hỏi…", "Asking…") } else { tr("Hỏi", "Ask") }, Kind::Primary).clicked() || send) && self.busy == 0 && !self.question.trim().is_empty() {
-                let (v, q) = (self.vault.clone(), self.question.clone());
-                self.answer.clear();
-                self.job(move || Ok(Done::Answer(vault::ask(&v, &q)?)));
-            }
-            let model = if self.vault.model.is_empty() { vault::DEFAULT_MODEL } else { &self.vault.model };
-            ui.label(RichText::new(model).color(pal().muted).font(regular(12.5)));
-        });
-        if !self.answer.is_empty() {
-            ui.add_space(16.0);
-            ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
-                Frame::new().fill(pal().surface).stroke(Stroke::new(1.0, pal().border)).corner_radius(12).inner_margin(16).show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    ui.add(Label::new(RichText::new(&self.answer).font(regular(14.5))).selectable(true));
-                });
-            });
-        }
-    }
-
     fn settings(&mut self, ui: &mut Ui) {
         ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
             let w = ui.available_width().min(580.0);
@@ -944,21 +875,18 @@ impl App {
                         theme::save_prefs(self.icon);
                     }
                     ui.add_space(28.0);
-                    ui.label(RichText::new("OpenRouter").font(semibold(16.0)));
-                    label(ui, "API key");
-                    field(ui, &mut self.ai_key, if self.vault.openrouter_key.is_empty() { "sk-or-…" } else { tr("Đã lưu · nhập để đổi", "Saved · type to change") }, true);
-                    label(ui, "Model");
-                    field(ui, &mut self.model, vault::DEFAULT_MODEL, false);
-                    ui.add_space(16.0);
-                    if button(ui, tr("Lưu", "Save"), Kind::Primary).clicked() {
-                        let (key, model) = (std::mem::take(&mut self.ai_key), self.model.trim().to_string());
-                        self.edit(tr("Đã lưu cài đặt AI", "AI settings saved"), "OpenRouter", move |v| {
-                            if !key.trim().is_empty() {
-                                v.openrouter_key = key.trim().into();
-                            }
-                            v.model = model;
-                            Ok(())
-                        });
+                    ui.label(RichText::new("Claude (MCP)").font(semibold(16.0)));
+                    ui.add_space(8.0);
+                    let mut on = self.mcp.is_some();
+                    if ui::check(ui, &mut on, tr("Cho phép Claude điều khiển", "Allow Claude to control")).clicked() {
+                        self.mcp_toggle(on);
+                    }
+                    if self.mcp.is_some() {
+                        let copied = ui::key_area(ui, tr("Claude Code: chạy lệnh này trong terminal", "Claude Code: run this in a terminal"), &mut mcp::setup(false), "", 2)
+                            | ui::key_area(ui, "Claude Desktop: claude_desktop_config.json", &mut mcp::setup(true), "", 10);
+                        if copied {
+                            self.toast(tr("Đã sao chép", "Copied"), false);
+                        }
                     }
                     ui.add_space(24.0);
                 });
@@ -1228,158 +1156,6 @@ impl App {
         });
     }
 
-    fn toggle_ai(&mut self, i: usize) {
-        let s = &mut self.tabs[i];
-        if s.ai.take().is_some() {
-            s.focus(&self.ctx);
-        } else {
-            s.ai = Some(Agent { focus: true, ..Default::default() });
-        }
-    }
-
-    fn agent_tick(&mut self, i: usize) {
-        let s = &mut self.tabs[i];
-        if s.ai.as_ref().is_some_and(|a| a.running) {
-            let scr = s.screen();
-            s.ai.as_mut().unwrap().check(&scr);
-        }
-        let Some(a) = s.ai.as_mut().filter(|a| a.want) else { return };
-        a.want = false;
-        a.busy = true;
-        let m = a.msgs.clone();
-        let (id, v) = (s.key(), self.vault.clone());
-        self.job(move || Ok(Done::Agent(id, vault::chat(&v, &m).map_err(|e| format!("{e:#}")))));
-    }
-
-    fn ai_bar(&mut self, ui: &mut Ui, r: Rect, i: usize) {
-        let ctx = ui.ctx().clone();
-        let no_key = self.vault.openrouter_key.is_empty();
-        let s = &mut self.tabs[i];
-        let term_focus = s.focused(&ctx);
-        let Some(a) = s.ai.as_mut() else { return };
-        let inner = r.shrink2(vec2(20.0, 14.0));
-        let mut c = ui.new_child(UiBuilder::new().max_rect(inner).layout(Layout::bottom_up(Align::Min)));
-        let bg = c.painter().add(Shape::Noop);
-        let mut act = None;
-        let te = c
-            .horizontal(|ui| {
-                let (ir, _) = ui.allocate_exact_size(vec2(24.0, 40.0), Sense::hover());
-                ui.painter().text(ir.center(), Align2::CENTER_CENTER, ic::SPARKLE, filled(18.0), pal().accent_soft);
-                ui.add_space(6.0);
-                let w = ui.available_width() - 44.0;
-                let resp = ui::field_w(ui, &mut a.input, tr("Bảo AI làm gì, vd: cài docker", "Tell AI what to do, e.g. install docker"), false, w);
-                ui.add_space(4.0);
-                if ui::icon_button(ui, ic::X, 36.0).clicked() {
-                    act = Some(Ai::Close);
-                }
-                resp
-            })
-            .inner;
-        if a.msgs.is_empty() && !a.busy {
-            c.add_space(10.0);
-            c.horizontal(|ui| {
-                for (k, (name, ..)) in agent::RECIPES.iter().enumerate() {
-                    if ui::chip(ui, &format!("{}  {name}", ic::DOWNLOAD_SIMPLE)).clicked() {
-                        act = Some(Ai::Quick(k));
-                    }
-                }
-            });
-        }
-        if a.busy || a.running {
-            c.add_space(10.0);
-            c.horizontal(|ui| {
-                ui.spinner();
-                ui.label(RichText::new(if a.busy { tr("AI đang nghĩ…", "Thinking…") } else { tr("Đang chạy lệnh…", "Running…") }).color(pal().text_soft));
-                if a.running && button(ui, tr("Dừng", "Stop"), Kind::Ghost).clicked() {
-                    act = Some(Ai::Stop);
-                }
-            });
-        }
-        if let Some(cmd) = &a.cmd {
-            let red = agent::danger(cmd);
-            c.add_space(10.0);
-            c.horizontal(|ui| {
-                if button(ui, &format!("{}  {}", tr("Chạy", "Run"), ic::ARROW_ELBOW_DOWN_LEFT), if red { Kind::Danger } else { Kind::Primary }).clicked() {
-                    act = Some(Ai::Run);
-                }
-                if button(ui, tr("Bỏ qua", "Skip"), Kind::Ghost).clicked() {
-                    act = Some(Ai::Skip);
-                }
-            });
-            c.add_space(8.0);
-            Frame::new().fill(pal().field).stroke(Stroke::new(1.0, if red { pal().danger } else { pal().field_border })).corner_radius(8).inner_margin(Margin::symmetric(12, 10)).show(&mut c, |ui| {
-                ui.set_width(ui.available_width());
-                ui.add(Label::new(RichText::new(cmd).font(FontId::monospace(13.0)).color(pal().text)).selectable(true).wrap());
-            });
-        }
-        if !a.note.is_empty() {
-            c.add_space(10.0);
-            c.add(Label::new(RichText::new(&a.note).font(regular(14.0)).color(if a.err { pal().danger } else { pal().text })).selectable(true).wrap());
-        }
-        let h = c.min_rect().height() + 28.0;
-        let full = Rect::from_min_max(pos2(r.left(), r.bottom() - h), r.max);
-        c.painter().set(bg, Shape::rect_filled(full, 0, pal().workspace));
-        c.painter().hline(full.x_range(), full.top() + 0.5, Stroke::new(1.0, pal().border));
-        if (h - a.h).abs() > 0.5 {
-            a.h = h;
-            ctx.request_repaint();
-        }
-        if std::mem::take(&mut a.focus) {
-            te.request_focus();
-        }
-        let (enter, esc) = ctx.input(|x| (x.key_pressed(Key::Enter), x.key_pressed(Key::Escape)));
-        let free = !term_focus && (te.has_focus() || te.lost_focus() || ctx.memory(|m| m.focused().is_none()));
-        if act.is_none() && free && enter {
-            act = if !a.input.trim().is_empty() { Some(Ai::Send) } else if a.cmd.is_some() { Some(Ai::Run) } else { None };
-        }
-        if act.is_none() && free && esc {
-            act = Some(if a.running { Ai::Stop } else { Ai::Close });
-        }
-        let idle = !a.busy && !a.running;
-        match act {
-            Some(act @ (Ai::Send | Ai::Quick(_))) if idle => {
-                let scr = s.screen();
-                let a = s.ai.as_mut().unwrap();
-                a.focus = true;
-                if no_key {
-                    a.note = tr("Chưa có OpenRouter key, thêm trong Cài đặt", "No OpenRouter key, add one in Settings").into();
-                    a.err = true;
-                } else {
-                    let t = match act {
-                        Ai::Quick(k) => agent::recipe(k),
-                        _ => std::mem::take(&mut a.input),
-                    };
-                    a.say(t.trim(), &scr);
-                }
-            }
-            Some(Ai::Run) if s.state() != State::Ready => self.toast(tr("Chưa kết nối", "Not connected"), true),
-            Some(Ai::Run) => {
-                let a = s.ai.as_mut().unwrap();
-                a.focus = true;
-                if let Some(l) = a.line() {
-                    s.send(l);
-                }
-            }
-            Some(Ai::Skip) => {
-                let a = s.ai.as_mut().unwrap();
-                a.cmd = None;
-                a.focus = true;
-            }
-            Some(Ai::Stop) => {
-                s.send("\x03");
-                let a = s.ai.as_mut().unwrap();
-                a.running = false;
-                a.err = false;
-                a.note = tr("Đã dừng", "Stopped").into();
-            }
-            Some(Ai::Close) => {
-                s.ai = None;
-                s.focus(&ctx);
-            }
-            _ => {}
-        }
-    }
-
     fn terminal(&mut self, ui: &mut Ui, r: Rect, i: usize) {
         let s = &mut self.tabs[i];
         if s.show_files && let Some(f) = &mut s.files {
@@ -1397,16 +1173,6 @@ impl App {
             self.confirm = Some(c);
             return;
         }
-        if ui.ctx().input_mut(|x| x.consume_key(Modifiers::CTRL | Modifiers::SHIFT, Key::K)) {
-            self.toggle_ai(i);
-        }
-        let r = match self.tabs[i].ai.as_ref().map(|a| a.h) {
-            Some(h) => {
-                self.ai_bar(ui, r, i);
-                Rect::from_min_max(r.min, pos2(r.right(), r.bottom() - h))
-            }
-            None => r,
-        };
         let s = &mut self.tabs[i];
         if s.state() == State::Ready
             && let Ok(t) = std::env::var("KICK_TEST_TYPE")
@@ -1464,12 +1230,14 @@ impl eframe::App for App {
         self.end_all();
     }
 
-    fn ui(&mut self, root: &mut Ui, _: &mut eframe::Frame) {
+    // chạy cả khi cửa sổ thu nhỏ
+    fn logic(&mut self, _: &Context, _: &mut eframe::Frame) {
         self.poll();
+        self.mcp_tick();
         self.track();
-        for i in 0..self.tabs.len() {
-            self.agent_tick(i);
-        }
+    }
+
+    fn ui(&mut self, root: &mut Ui, _: &mut eframe::Frame) {
         let ctx = root.ctx().clone();
         let screen = root.max_rect();
         root.painter().rect_filled(screen, 0, pal().app_bg);
@@ -1507,7 +1275,6 @@ impl eframe::App for App {
             match self.page {
                 Page::Hosts => self.hosts(&mut ui),
                 Page::Keys => self.keys(&mut ui),
-                Page::Ai => self.ai(&mut ui),
                 Page::Log => self.history(&mut ui),
                 Page::Settings => self.settings(&mut ui),
             }
@@ -1544,6 +1311,11 @@ impl eframe::App for App {
 }
 
 fn main() -> eframe::Result {
+    if std::env::args().nth(1).as_deref() == Some("mcp") {
+        theme::set_lang(theme::prefs().2);
+        mcp::run();
+        return Ok(());
+    }
     let vp = ViewportBuilder::default()
         .with_title("KICK Terminal")
         .with_inner_size([1280.0, 800.0])

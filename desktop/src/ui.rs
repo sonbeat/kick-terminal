@@ -48,19 +48,6 @@ pub fn google_button(ui: &mut Ui, w: f32) -> Response {
     resp
 }
 
-pub fn chip(ui: &mut Ui, label: &str) -> Response {
-    let font = regular(13.5);
-    let g = ui.painter().layout_no_wrap(label.into(), font, pal().text);
-    let (r, resp) = ui.allocate_exact_size(vec2(g.size().x + 26.0, 34.0), Sense::click());
-    let t = hot(resp.hovered());
-    ui.painter().rect(r, 17, pal().hover.gamma_multiply(t), Stroke::new(1.0, pal().outline), StrokeKind::Inside);
-    ui.painter().galley(r.center() - g.size() / 2.0, g, pal().text);
-    if resp.hovered() {
-        ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
-    }
-    resp
-}
-
 pub fn icon_button(ui: &mut Ui, icon: &str, size: f32) -> Response {
     let (r, resp) = ui.allocate_exact_size(vec2(size, size), Sense::click());
     if resp.hovered() {
@@ -97,21 +84,6 @@ pub fn field_w(ui: &mut Ui, value: &mut String, hint: &str, password: bool, w: f
     ui.painter().set(bg, Shape::rect_filled(r, 8, pal().field));
     ui.painter().rect_stroke(r, 8, Stroke::new(1.0, border), StrokeKind::Inside);
     resp
-}
-
-pub fn area(ui: &mut Ui, value: &mut String, hint: &str, rows: usize, mono: bool) -> Response {
-    Frame::new().fill(pal().field).stroke(Stroke::new(1.0, pal().field_border)).corner_radius(8).inner_margin(Margin::symmetric(12, 10)).show(ui, |ui| {
-        ui.add(
-            TextEdit::multiline(value)
-                .hint_text(RichText::new(hint).color(pal().muted))
-                .frame(Frame::NONE)
-                .font(if mono { FontId::monospace(12.5) } else { regular(14.0) })
-                .text_color(pal().text)
-                .desired_rows(rows)
-                .desired_width(f32::INFINITY),
-        )
-    })
-    .inner
 }
 
 /// Ô khoá sửa được, có nút sao chép

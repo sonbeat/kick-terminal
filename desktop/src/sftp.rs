@@ -463,6 +463,29 @@ async fn open(h: &Host, k: Option<&SshKey>) -> Result<(russh::client::Handle<ssh
     Ok((c, s))
 }
 
+/// Một việc rồi thôi, cho MCP
+pub async fn once(ctx: &Context, h: &Host, k: Option<&SshKey>, op: Op, overwrite: bool, stop: &AtomicBool) -> Result<String> {
+    let (_c, s) = open(h, k).await?;
+    let sh = Mutex::new(Shared::default());
+    if let Op::Up(d, files) = &op
+        && !overwrite
+    {
+        for n in files.iter().filter_map(|f| f.file_name()) {
+            let p = join(d, &n.to_string_lossy());
+            if s.symlink_metadata(&p).await.is_ok() { bail!("{p} already exists. Ask the user, then pass overwrite=true") }
+        }
+    }
+    if let Some((_, what, on)) = (Io { s: &s, sh: &sh, stop, ctx }).exec(&op).await? {
+        return Ok(format!("{what} {on}"));
+    }
+    let g = sh.into_inner().unwrap();
+    let items: Vec<_> = g.items.iter().map(|i| {
+        let t = chrono::DateTime::from_timestamp(i.mtime as i64, 0).map(|t| t.to_rfc3339());
+        serde_json::json!({"name": i.name, "type": if i.link { "link" } else if i.dir { "folder" } else { "file" }, "size": i.size, "modified": t})
+    }).collect();
+    Ok(serde_json::json!({"path": g.path, "items": items}).to_string())
+}
+
 async fn run(h: Host, k: Option<SshKey>, mut rx: UnboundedReceiver<Op>, sh: Arc<Mutex<Shared>>, stop: Arc<AtomicBool>, ctx: Context) {
     let mut conn = None;
     while let Some(op) = rx.recv().await {

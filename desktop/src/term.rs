@@ -97,7 +97,6 @@ pub struct Session {
     size: (usize, usize),
     wheel: f32,
     id: Id,
-    pub ai: Option<crate::agent::Agent>,
     pub files: Option<crate::sftp::Files>,
     pub show_files: bool,
     pub seen: State,
@@ -113,7 +112,7 @@ impl Session {
         let emu = Arc::new(Mutex::new(Emu { term, parser: Processor::new() }));
         let state = Arc::new(Mutex::new(State::Connecting));
         rt.spawn(run(h.clone(), k, rx, emu.clone(), state.clone(), ctx.clone()));
-        Session { name: h.name, emu, tx, state, extra, size: (100, 30), wheel: 0.0, id: Id::unique(("term", n)), ai: None, files: None, show_files: false, seen: State::Connecting, since: None }
+        Session { name: h.name, emu, tx, state, extra, size: (100, 30), wheel: 0.0, id: Id::unique(("term", n)), files: None, show_files: false, seen: State::Connecting, since: None }
     }
 
     pub fn state(&self) -> State {
@@ -139,10 +138,6 @@ impl Session {
 
     pub fn key(&self) -> Id {
         self.id
-    }
-
-    pub fn focused(&self, ctx: &Context) -> bool {
-        ctx.memory(|m| m.has_focus(self.id))
     }
 
     /// 80 dòng cuối màn hình

@@ -2,7 +2,7 @@ use kick::{is_en, ssh, tr, vault};
 
 use anyhow::{Result, anyhow, bail};
 use dialoguer::{Confirm, FuzzySelect, Input, Password, Select};
-use vault::{DEFAULT_MODEL, Host, Vault};
+use vault::{Host, Vault};
 
 const HELP: &str = "kick                     menu (double-click kick.exe cũng vậy)
 kick <tên>               vào VPS (tự vào tmux, tự nối lại)
@@ -13,8 +13,6 @@ kick keygen <tên>        tạo SSH key ed25519 (lưu vault, sync cloud)
 kick import <tên> <file> nhập key có sẵn (vd ~/.ssh/id_ed25519)
 kick push-key <key> <vps> cài key lên VPS rồi chuyển VPS sang dùng key
 kick pub <key>           in public key
-kick ai <câu hỏi>        hỏi AI (OpenRouter)
-kick ai-key              nhập OpenRouter key + model (lưu vault)
 kick local               chỉ lưu trên máy này, không cần tài khoản
 kick login [server]      đồng bộ nhiều máy qua server riêng (đăng nhập Google)
 kick accounts [rm <email>]  (admin) xem / xoá vault các account";
@@ -28,8 +26,6 @@ kick keygen <name>       generate an ed25519 SSH key (vault, cloud sync)
 kick import <name> <file> import an existing key (e.g. ~/.ssh/id_ed25519)
 kick push-key <key> <vps> install a key on a VPS, then switch it to the key
 kick pub <key>           print a public key
-kick ai <question>       ask AI (OpenRouter)
-kick ai-key              set OpenRouter key + model (vault)
 kick local               keep the vault on this device only, no account
 kick login [server]      sync devices through your own server (Google sign-in)
 kick accounts [rm <email>]  (admin) list / delete account vaults";
@@ -71,7 +67,7 @@ async fn menu() -> Result<()> {
         let v = vault::load()?;
         let mut items: Vec<String> = v.hosts.iter().map(|h| format!("{}  ({}@{})", h.name, h.user, h.host)).collect();
         let n = items.len();
-        items.extend([tr("+ Thêm VPS", "+ Add VPS"), tr("+ Tạo SSH key", "+ New SSH key"), "OpenRouter key", tr("Thoát", "Quit")].map(String::from));
+        items.extend([tr("+ Thêm VPS", "+ Add VPS"), tr("+ Tạo SSH key", "+ New SSH key"), tr("Thoát", "Quit")].map(String::from));
         let Some(i) = FuzzySelect::new().with_prompt("KICK Terminal").items(&items).default(0).interact_opt()? else {
             return Ok(());
         };
@@ -79,7 +75,6 @@ async fn menu() -> Result<()> {
             None => connect(&v, &v.hosts[i].name).await,
             Some(0) => add(),
             Some(1) => Input::<String>::new().with_prompt(tr("Tên key", "Key name")).interact_text().map_err(Into::into).and_then(|name| keygen(&name)),
-            Some(2) => ai_key(),
             _ => return Ok(()),
         };
         if let Err(e) = r {
@@ -138,8 +133,6 @@ async fn run() -> Result<()> {
         }
         ["pub", name] => Ok(println!("{}", find_key(&vault::load()?, name)?.public_key)),
         ["push-key", key, host] => push_key(key, host).await,
-        ["ai-key"] => ai_key(),
-        ["ai", q @ ..] if !q.is_empty() => ai(&q.join(" ")),
         [name] => connect(&vault::load()?, name).await,
         _ => Ok(println!("{}", tr(HELP, HELP_EN))),
     }
@@ -249,22 +242,6 @@ async fn push_key(key: &str, host: &str) -> Result<()> {
         Ok(())
     })?;
     Ok(if is_en() { println!("installed key {key} on {host}, {host} now uses the key") } else { println!("đã cài key {key} lên {host}, từ giờ {host} dùng key") })
-}
-
-fn ai(q: &str) -> Result<()> {
-    Ok(println!("{}", vault::ask(&vault::load()?, q)?))
-}
-
-fn ai_key() -> Result<()> {
-    let key = Password::new().with_prompt(tr("OpenRouter key (Enter = giữ nguyên)", "OpenRouter key (Enter = keep)")).allow_empty_password(true).interact()?;
-    let model: String = Input::new().with_prompt("Model").default(vault::load()?.model).allow_empty(true).interact_text()?;
-    edit(|v| {
-        if !key.is_empty() {
-            v.openrouter_key = key;
-        }
-        v.model = if model.is_empty() { DEFAULT_MODEL.into() } else { model };
-        Ok(())
-    })
 }
 
 // Mỗi VPS thành 1 profile trong menu ▼ của Windows Terminal

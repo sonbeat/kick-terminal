@@ -47,17 +47,40 @@ pub async fn connect(h: &Host, key: Option<&Key>) -> Result<client::Handle<Trust
 }
 
 pub async fn exec(h: &Host, key: Option<&Key>, cmd: &str) -> Result<()> {
+    match output(h, key, cmd, Duration::from_secs(60)).await?.1 {
+        Some(0) => Ok(()),
+        Some(c) => bail!("{} {c}", crate::tr("lệnh lỗi, exit", "command failed, exit")),
+        None => bail!(crate::tr("mất kết nối", "connection lost")),
+    }
+}
+
+const KEEP: usize = 1 << 20;
+
+/// stdout + stderr (1 MB cuối), mã thoát
+pub async fn output(h: &Host, key: Option<&Key>, cmd: &str, limit: Duration) -> Result<(String, Option<u32>)> {
     let s = connect(h, key).await?;
     let mut ch = s.channel_open_session().await?;
     ch.exec(true, cmd).await?;
-    while let Some(m) = ch.wait().await {
-        match m {
-            ChannelMsg::ExitStatus { exit_status: 0 } => return Ok(()),
-            ChannelMsg::ExitStatus { exit_status } => bail!("{} {exit_status}", crate::tr("lệnh lỗi, exit", "command failed, exit")),
-            _ => {}
+    ch.eof().await?;
+    let (mut out, mut code) = (Vec::new(), None);
+    let end = tokio::time::Instant::now() + limit;
+    loop {
+        // có mã thoát rồi thì chờ nốt chữ
+        let till = if code.is_some() { tokio::time::Instant::now() + Duration::from_secs(1) } else { end };
+        match tokio::time::timeout_at(till, ch.wait()).await {
+            Ok(Some(ChannelMsg::Data { data } | ChannelMsg::ExtendedData { data, .. })) => {
+                out.extend_from_slice(&data);
+                if out.len() > 2 * KEEP {
+                    out.drain(..out.len() - KEEP);
+                }
+            }
+            Ok(Some(ChannelMsg::ExitStatus { exit_status })) => code = Some(exit_status),
+            Ok(Some(ChannelMsg::Failure)) => bail!(crate::tr("máy chủ không cho chạy lệnh", "the host refused to run the command")),
+            Ok(Some(ChannelMsg::Close) | None) | Err(_) => break,
+            Ok(Some(_)) => {}
         }
     }
-    bail!(crate::tr("mất kết nối", "connection lost"))
+    Ok((String::from_utf8_lossy(&out).into_owned(), code))
 }
 
 pub async fn run(h: &Host, key: Option<&Key>) -> Result<()> {
