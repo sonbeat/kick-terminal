@@ -58,6 +58,7 @@ enum Act {
     DelHost(String),
     DelKey(String),
     ClearLog,
+    Local,
     Sftp(Id, sftp::Op),
     Logout,
 }
@@ -107,6 +108,7 @@ struct App {
     icon: usize,
     log: Vec<log::Entry>,
     log_q: String,
+    api: String,
 }
 
 impl App {
@@ -116,14 +118,17 @@ impl App {
         theme::install(&cc.egui_ctx, look);
         caption::install(cc);
         let (tx, rx) = channel();
-        let logged = vault::get_secret("session").is_some();
+        if vault::get_secret("session").is_some() && vault::saved_api().is_empty() {
+            vault::set_api(&vault::api()).ok();
+        }
         let mut app = App {
             ctx: cc.egui_ctx.clone(),
             rt: tokio::runtime::Runtime::new().expect("tokio"),
             tx,
             rx,
             busy: 0,
-            stage: if logged { Stage::Main } else { Stage::Login },
+            stage: if vault::ready() { Stage::Main } else { Stage::Login },
+            api: vault::saved_api(),
             email: vault::email(),
             vault: Vault::default(),
             page: Page::Hosts,
@@ -173,6 +178,10 @@ impl App {
                 self.open_key(None);
             }
             "login" => self.stage = Stage::Login,
+            "local" => {
+                self.email = None;
+                self.page = Page::Settings;
+            }
             "unlock" => self.stage = Stage::Unlock,
             "ai" => self.page = Page::Ai,
             "settings" => self.page = Page::Settings,
@@ -276,7 +285,7 @@ impl App {
                     self.log(false, tr("Đã đăng nhập", "Signed in"), &e);
                     self.email = Some(e);
                     self.stage = Stage::Waiting;
-                    self.job(|| Ok(Done::Vault(vault::load()?, None)));
+                    self.job(|| Ok(Done::Vault(vault::go_cloud()?, None)));
                 }
                 Ok(Done::Answer(a)) => self.answer = a,
                 Ok(Done::Agent(id, r)) => {
@@ -289,7 +298,7 @@ impl App {
                 Err(e) if e.contains(vault::need_master()) => self.stage = Stage::Unlock,
                 Err(e) if self.stage == Stage::Unlock => self.err = e,
                 Err(e) if self.stage == Stage::Waiting => {
-                    self.stage = Stage::Login;
+                    self.back();
                     self.toast(e, true);
                 }
                 Err(e) => {
@@ -398,6 +407,11 @@ impl App {
                     f.send(op);
                 }
             }
+            Act::Local => {
+                let v = self.vault.clone();
+                self.email = None;
+                self.job(move || Ok(Done::Vault(vault::go_local(&v)?, Some((tr("Vault giờ chỉ lưu trên máy này", "Vault now lives on this device only"), String::new())))));
+            }
             Act::ClearLog => {
                 log::clear();
                 self.log.clear();
@@ -410,7 +424,7 @@ impl App {
                 self.active = None;
                 self.vault = Vault::default();
                 self.email = None;
-                self.stage = Stage::Login;
+                self.back();
             }
         }
     }
@@ -545,6 +559,30 @@ impl App {
         }
     }
 
+    // đang dùng trên máy thì về lại app
+    fn back(&mut self) {
+        self.email = vault::email();
+        self.stage = if vault::ready() { Stage::Main } else { Stage::Login };
+        if self.stage == Stage::Main {
+            self.job(|| Ok(Done::Vault(vault::load()?, None)));
+        }
+    }
+
+    fn sync_form(&mut self, ui: &mut Ui, w: f32) {
+        ui::field_w(ui, &mut self.api, "https://terminal.example.com", false, w);
+        ui.add_space(12.0);
+        if ui::google_button(ui, w).clicked() {
+            match vault::set_api(&self.api) {
+                Ok(()) => {
+                    self.api = vault::saved_api();
+                    self.stage = Stage::Waiting;
+                    self.job(|| Ok(Done::Email(vault::login()?)));
+                }
+                Err(e) => self.toast(format!("{e:#}"), true),
+            }
+        }
+    }
+
     fn login(&mut self, ui: &mut Ui, r: Rect) {
         let card = Rect::from_center_size(r.center() - vec2(0.0, 30.0), vec2(360.0, 380.0));
         let mut ui = ui.new_child(UiBuilder::new().max_rect(card).layout(Layout::top_down(Align::Center)));
@@ -553,10 +591,13 @@ impl App {
         ui.add_space(40.0);
         match self.stage {
             Stage::Login => {
-                if ui::google_button(&mut ui, 360.0).clicked() {
-                    self.stage = Stage::Waiting;
-                    self.job(|| Ok(Done::Email(vault::login()?)));
+                if button_w(&mut ui, tr("Dùng trên máy này, không cần tài khoản", "Use on this device, no account"), Kind::Primary, 360.0).clicked() {
+                    self.job(|| Ok(Done::Vault(vault::go_local(&Vault::default())?, None)));
                 }
+                ui.add_space(28.0);
+                ui.label(RichText::new(tr("Đồng bộ nhiều máy qua server riêng", "Sync devices through your own server")).font(medium(13.0)).color(pal().text_soft));
+                ui.add_space(8.0);
+                self.sync_form(&mut ui, 360.0);
             }
             Stage::Waiting => {
                 ui.horizontal(|ui| {
@@ -566,7 +607,7 @@ impl App {
                 });
                 ui.add_space(16.0);
                 if button_w(&mut ui, tr("Huỷ", "Cancel"), Kind::Ghost, 360.0).clicked() {
-                    self.stage = Stage::Login;
+                    self.back();
                 }
             }
             _ => {
@@ -586,7 +627,7 @@ impl App {
                         let m = self.master.clone();
                         self.job(move || {
                             vault::set_secret("master", &m)?;
-                            Ok(Done::Vault(vault::load_fresh()?, Some((tr("Đã chuyển vault sang khoá tài khoản Google", "Vault now uses your Google account key"), String::new()))))
+                            Ok(Done::Vault(vault::go_cloud()?, Some((tr("Đã chuyển vault sang khoá tài khoản Google", "Vault now uses your Google account key"), String::new()))))
                         });
                     }
                     ui.add_space(8.0);
@@ -863,18 +904,29 @@ impl App {
                 ui.add_space((ui.available_width() - w) / 2.0);
                 ui.vertical(|ui| {
                     ui.set_width(w);
-                    ui.label(RichText::new(tr("Tài khoản", "Account")).font(semibold(16.0)));
-                    ui.add_space(8.0);
-                    ui.allocate_ui_with_layout(vec2(w, 40.0), Layout::left_to_right(Align::Center), |ui| {
-                        ui.label(RichText::new(self.email.clone().unwrap_or_default()).color(pal().text_soft));
-                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if let Some(mail) = self.email.clone() {
+                        ui.label(RichText::new(tr("Tài khoản", "Account")).font(semibold(16.0)));
+                        ui.add_space(8.0);
+                        ui.label(RichText::new(format!("{mail} · {}", vault::api().trim_start_matches("https://"))).color(pal().text_soft));
+                        ui.add_space(12.0);
+                        ui.horizontal(|ui| {
+                            let mut c = None;
+                            if button(ui, &format!("{}  {}", ic::DESKTOP, tr("Chỉ lưu trên máy này", "Keep on this device only")), Kind::Ghost).clicked() {
+                                c = Some(Confirm::new(tr("Ngừng đồng bộ trên máy này?", "Stop syncing this device?"), tr("Giữ nguyên máy chủ và khoá trên máy này. Vault trên server vẫn còn.", "Hosts and keys stay on this device. The server vault stays."), tr("Ngừng đồng bộ", "Stop syncing"), Act::Local));
+                            }
                             if button(ui, &format!("{}  {}", ic::SIGN_OUT, tr("Đăng xuất", "Sign out")), Kind::Ghost).clicked() {
-                                let mut c = Confirm::new(tr("Đăng xuất?", "Sign out?"), tr("Máy này quên vault. Vault trên đám mây vẫn còn.", "This device forgets the vault. The cloud vault stays."), tr("Đăng xuất", "Sign out"), Act::Logout);
+                                c = Some(Confirm::new(tr("Đăng xuất?", "Sign out?"), tr("Máy này quên vault. Vault trên đám mây vẫn còn.", "This device forgets the vault. The cloud vault stays."), tr("Đăng xuất", "Sign out"), Act::Logout));
+                            }
+                            if let Some(mut c) = c {
                                 c.danger = false;
                                 self.confirm = Some(c);
                             }
                         });
-                    });
+                    } else {
+                        ui.label(RichText::new(tr("Đồng bộ nhiều máy qua server riêng", "Sync devices through your own server")).font(semibold(16.0)));
+                        ui.add_space(12.0);
+                        self.sync_form(ui, 360.0);
+                    }
                     ui.add_space(28.0);
                     ui.label(RichText::new(tr("Giao diện", "Appearance")).font(semibold(16.0)));
                     ui.add_space(12.0);

@@ -15,7 +15,8 @@ kick push-key <key> <vps> cài key lên VPS rồi chuyển VPS sang dùng key
 kick pub <key>           in public key
 kick ai <câu hỏi>        hỏi AI (OpenRouter)
 kick ai-key              nhập OpenRouter key + model (lưu vault)
-kick login               đăng nhập Google
+kick local               chỉ lưu trên máy này, không cần tài khoản
+kick login [server]      đồng bộ nhiều máy qua server riêng (đăng nhập Google)
 kick accounts [rm <email>]  (admin) xem / xoá vault các account";
 
 const HELP_EN: &str = "kick                     menu (same as double-clicking kick.exe)
@@ -29,7 +30,8 @@ kick push-key <key> <vps> install a key on a VPS, then switch it to the key
 kick pub <key>           print a public key
 kick ai <question>       ask AI (OpenRouter)
 kick ai-key              set OpenRouter key + model (vault)
-kick login               sign in with Google
+kick local               keep the vault on this device only, no account
+kick login [server]      sync devices through your own server (Google sign-in)
 kick accounts [rm <email>]  (admin) list / delete account vaults";
 
 #[tokio::main]
@@ -57,8 +59,13 @@ fn own_console() -> bool {
 }
 
 async fn menu() -> Result<()> {
-    if vault::get_secret("session").is_none() {
-        login()?;
+    if !vault::ready() {
+        let items = [tr("Dùng trên máy này, không cần tài khoản", "Use on this device, no account"), tr("Đồng bộ nhiều máy qua server riêng", "Sync devices through your own server")];
+        match FuzzySelect::new().with_prompt("KICK Terminal").items(&items).default(0).interact_opt()? {
+            Some(0) => drop(vault::go_local(&Vault::default())?),
+            Some(_) => login(None)?,
+            None => return Ok(()),
+        }
     }
     loop {
         let v = vault::load()?;
@@ -98,7 +105,13 @@ async fn run() -> Result<()> {
     match a.as_slice() {
         [] => menu().await,
         ["help" | "-h" | "--help"] => Ok(println!("{}", tr(HELP, HELP_EN))),
-        ["login" | "setup"] => login(),
+        ["login" | "setup"] => login(None),
+        ["login", url] => login(Some(url)),
+        ["local"] => {
+            let v = if vault::ready() { vault::load_fresh()? } else { Vault::default() };
+            let v = vault::go_local(&v)?;
+            Ok(println!("{}. {} VPS, {} key", tr("vault chỉ lưu trên máy này", "vault now lives on this device only"), v.hosts.len(), v.keys.len()))
+        }
         ["accounts"] => accounts(),
         ["accounts", "rm", email] => delete_account(email),
         ["ls"] => {
@@ -156,13 +169,18 @@ async fn connect(v: &Vault, name: &str) -> Result<()> {
     ssh::run(h, k).await
 }
 
-fn login() -> Result<()> {
+fn login(url: Option<&str>) -> Result<()> {
+    match url {
+        Some(u) => vault::set_api(u)?,
+        None if vault::saved_api().is_empty() => vault::set_api(&Input::<String>::new().with_prompt(tr("Địa chỉ server", "Server address")).interact_text()?)?,
+        None => {}
+    }
     let email = vault::login()?;
     println!("{}: {email}", tr("đã đăng nhập", "signed in"));
-    let v = match vault::load_fresh() {
+    let v = match vault::go_cloud() {
         Err(e) if e.to_string().contains(vault::need_master()) => {
             vault::set_secret("master", &Password::new().with_prompt(vault::need_master()).interact()?)?;
-            vault::load_fresh()?
+            vault::go_cloud()?
         }
         r => r?,
     };

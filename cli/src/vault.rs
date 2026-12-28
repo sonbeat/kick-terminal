@@ -22,7 +22,36 @@ pub struct Vault {
     pub model: String,
 }
 
-#[derive(Serialize, Deserialize, Clone, Default)]
+impl Vault {
+    // trùng tên khác nội dung thì giữ cả hai
+    fn merge(&mut self, old: Vault) {
+        let mut names = std::collections::HashMap::new();
+        for mut k in old.keys {
+            let was = k.name.clone();
+            if !self.keys.iter().any(|x| x.name == k.name && x.private_key == k.private_key) {
+                k.name = spare(&k.name, |n| self.keys.iter().any(|x| x.name == n));
+                self.keys.push(k.clone());
+            }
+            names.insert(was, k.name);
+        }
+        for mut h in old.hosts {
+            h.key = names.get(&h.key).cloned().unwrap_or(h.key);
+            if !self.hosts.contains(&h) {
+                h.name = spare(&h.name, |n| self.hosts.iter().any(|x| x.name == n));
+                self.hosts.push(h);
+            }
+        }
+        if self.openrouter_key.is_empty() {
+            (self.openrouter_key, self.model) = (old.openrouter_key, old.model);
+        }
+    }
+}
+
+fn spare(name: &str, used: impl Fn(&str) -> bool) -> String {
+    std::iter::once(name.to_string()).chain((2..).map(|i| format!("{name}-{i}"))).find(|n| !used(n)).unwrap()
+}
+
+#[derive(Serialize, Deserialize, Clone, Default, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Host {
     pub name: String,
@@ -88,13 +117,14 @@ pub fn open(text: &str, pass: &str) -> Result<Vault> {
 }
 
 pub fn dir() -> PathBuf {
-    let d = std::env::home_dir().expect("no home").join(".kick");
+    let d = std::env::var_os("KICK_HOME").map(PathBuf::from).unwrap_or_else(|| std::env::home_dir().expect("no home").join(".kick"));
     std::fs::create_dir_all(&d).ok();
     d
 }
 
 fn secret(name: &str) -> Result<keyring::Entry> {
-    Ok(keyring::Entry::new("kick-terminal", name)?)
+    let app = std::env::var("KICK_HOME").map_or("kick-terminal".into(), |h| format!("kick-terminal:{h}"));
+    Ok(keyring::Entry::new(&app, name)?)
 }
 
 pub fn get_secret(name: &str) -> Option<String> {
@@ -142,8 +172,93 @@ pub fn chat(v: &Vault, msgs: &[(String, String)]) -> Result<String> {
     r["choices"][0]["message"]["content"].as_str().map(String::from).ok_or_else(|| anyhow!("{}: {r}", tr("AI lỗi", "AI error")))
 }
 
+pub fn saved_api() -> String {
+    std::env::var("KICK_API").or_else(|_| std::fs::read_to_string(dir().join("api"))).unwrap_or_default().trim().trim_end_matches('/').to_string()
+}
+
+// bản cũ chưa lưu địa chỉ server
 pub fn api() -> String {
-    std::env::var("KICK_API").unwrap_or_else(|_| "https://terminal.kick.vn".into()).trim_end_matches('/').to_string()
+    Some(saved_api()).filter(|s| !s.is_empty()).unwrap_or_else(|| "https://terminal.kick.vn".into())
+}
+
+fn clean_api(url: &str) -> Result<String> {
+    let u = url.trim().trim_end_matches('/');
+    let u = if u.contains("://") { u.to_string() } else { format!("https://{u}") };
+    let host = u.split_once("://").map_or("", |x| x.1);
+    let home = ["localhost", "127.0.0.1"].contains(&host.split(':').next().unwrap_or(""));
+    if host.is_empty() || host.contains(|c: char| c == '/' || c == '@' || c.is_whitespace()) || !(u.starts_with("https://") || home && u.starts_with("http://")) {
+        bail!(tr("Địa chỉ server sai, cần dạng https://terminal.example.com", "Invalid server address, use https://terminal.example.com"));
+    }
+    Ok(u)
+}
+
+pub fn set_api(url: &str) -> Result<()> {
+    Ok(std::fs::write(dir().join("api"), clean_api(url)?)?)
+}
+
+fn local_file() -> PathBuf {
+    dir().join("local.kick")
+}
+
+/// Chỉ lưu trên máy này, không có server
+pub fn is_local() -> bool {
+    get_secret("session").is_none() && local_file().exists()
+}
+
+pub fn ready() -> bool {
+    get_secret("session").is_some() || local_file().exists()
+}
+
+fn local_open() -> Result<Vault> {
+    let k = get_secret("lkey").ok_or_else(|| anyhow!(tr("mất khoá vault trong kho mật khẩu của máy", "the vault key is missing from this device's credential store")))?;
+    open(&std::fs::read_to_string(local_file())?, &k)
+}
+
+fn local_save(v: &Vault) -> Result<()> {
+    let k = match get_secret("lkey") {
+        Some(k) => k,
+        None if local_file().exists() => return local_open().map(|_| ()),
+        None => {
+            let k = B64.encode(rand::random::<[u8; 32]>());
+            set_secret("lkey", &k)?;
+            k
+        }
+    };
+    // bản duy nhất: ghi tạm rồi đổi tên
+    let tmp = dir().join("local.tmp");
+    std::fs::write(&tmp, seal(v, &k)?)?;
+    Ok(std::fs::rename(tmp, local_file())?)
+}
+
+/// Bỏ server, giữ vault này trên máy
+pub fn go_local(v: &Vault) -> Result<Vault> {
+    if get_secret("session").is_some() || !local_file().exists() {
+        let mut v = v.clone();
+        if local_file().exists() {
+            v.merge(local_open()?);
+        }
+        local_save(&v)?;
+        logout();
+    }
+    local_open()
+}
+
+/// Sau đăng nhập: gộp vault trên máy lên server
+pub fn go_cloud() -> Result<Vault> {
+    let up = || {
+        let mut v = load_fresh()?;
+        if local_file().exists() {
+            v.merge(local_open()?);
+            save(&v)?;
+            std::fs::remove_file(local_file())?;
+        }
+        Ok(v)
+    };
+    up().inspect_err(|e: &anyhow::Error| {
+        if !format!("{e:#}").contains(need_master()) {
+            logout();
+        }
+    })
 }
 
 // Khoá vault server cấp theo tài khoản Google, cache trong keyring
@@ -173,7 +288,6 @@ fn open_any(text: &str, key: &str) -> Result<Vault> {
     }
     Ok(v)
 }
-
 
 fn msg(body: &str) -> String {
     serde_json::from_str::<serde_json::Value>(body).ok().and_then(|v| v["error"].as_str().map(String::from)).unwrap_or_else(|| body.chars().take(200).collect())
@@ -304,6 +418,9 @@ pub fn load_fresh() -> Result<Vault> {
 }
 
 fn load_mode(strict: bool) -> Result<Vault> {
+    if is_local() {
+        return local_open();
+    }
     let pass = key()?;
     let cache = dir().join("vault.kick");
     let text = match pull() {
@@ -326,6 +443,9 @@ fn load_mode(strict: bool) -> Result<Vault> {
 
 // ponytail: pull → sửa → push, ai ghi sau thắng; cần merge thì thêm If-Match ETag
 pub fn save(v: &Vault) -> Result<()> {
+    if is_local() {
+        return local_save(v);
+    }
     let text = seal(v, &key()?)?;
     std::fs::write(dir().join("vault.kick"), &text)?;
     push(&text)
@@ -377,5 +497,30 @@ mod tests {
         assert!(import_key("x", &k.public_key, "").is_err());
         assert_eq!(pct("a%40kick.vn+x%C3%A1"), "a@kick.vn xá");
         assert_eq!(pct("100%"), "100%");
+    }
+
+    #[test]
+    fn api_url() {
+        assert_eq!(clean_api(" terminal.a.vn/ ").unwrap(), "https://terminal.a.vn");
+        assert_eq!(clean_api("http://127.0.0.1:8080").unwrap(), "http://127.0.0.1:8080");
+        for bad in ["", "http://a.vn", "https://a.vn/x", "https://a@b.vn", "http://127.0.0.1.evil.vn", "ftp://a.vn"] {
+            assert!(clean_api(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn merge_giu_ca_hai() {
+        let host = |n: &str, ip: &str, k: &str| Host { name: n.into(), host: ip.into(), key: k.into(), ..Default::default() };
+        let (a, b) = (keygen("k").unwrap(), keygen("k").unwrap());
+        let mut v = Vault { hosts: vec![host("x", "1", "k")], keys: vec![a.clone()], ..Default::default() };
+        let old = Vault { hosts: vec![host("x", "2", "k"), host("y", "3", "")], keys: vec![b.clone()], openrouter_key: "o".into(), ..Default::default() };
+        v.merge(old.clone());
+        assert_eq!(v.keys.iter().map(|k| k.name.as_str()).collect::<Vec<_>>(), ["k", "k-2"]);
+        assert_eq!(v.keys[1].private_key, b.private_key);
+        assert_eq!(v.hosts.iter().map(|h| (h.name.as_str(), h.key.as_str())).collect::<Vec<_>>(), [("x", "k"), ("x-2", "k-2"), ("y", "")]);
+        assert_eq!(v.openrouter_key, "o");
+        let same = v.clone();
+        v.merge(same);
+        assert_eq!((v.hosts.len(), v.keys.len()), (3, 2));
     }
 }
