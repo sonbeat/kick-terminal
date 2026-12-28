@@ -89,6 +89,7 @@ enum FilesPath {
             default: return tr("Máy chủ từ chối", "The host refused") + ": " + (s.message.isEmpty ? s.errorCode.debugDescription : s.message)
             }
         }
+        if let s = e as? SSHClientError, case .allAuthenticationOptionsFailed = s { return tr("Sai mật khẩu hoặc khoá", "Wrong password or key") }
         if e is SFTPError { return tr("Lỗi kết nối SFTP", "SFTP connection error") + " (\(e))" }
         let domain = (e as NSError).domain
         if e is LocalizedError || domain == NSCocoaErrorDomain || domain == NSPOSIXErrorDomain { return e.localizedDescription }
@@ -474,10 +475,10 @@ final class FilesModel: ObservableObject {
             try await work()
             bad = false
             note = "\(what): \(on)"
-            History.shared.add(false, what, on)
+            History.shared.add(false, what, "\(server.name) · \(on)")
         } catch {
             fail(error)
-            History.shared.add(true, tr("SFTP lỗi", "SFTP failed"), "\(on): \(note)")
+            History.shared.add(true, tr("SFTP lỗi", "SFTP failed"), "\(server.name) · \(on): \(note)")
         }
         if gone { return }
         try? await load(path)
@@ -487,7 +488,7 @@ final class FilesModel: ObservableObject {
     }
 
     private var tick: FilesTick {
-        { [weak self] done, total in
+        return { [weak self] done, total in
             let all = total > 0 ? " / \(FilesPath.bytes(total)) (\(Int(min(done / total, 1) * 100))%)" : ""
             self?.progress = FilesPath.bytes(done) + all
         }
@@ -557,7 +558,7 @@ final class FilesModel: ObservableObject {
     }
 
     private func put(_ files: [URL], _ dir: String) async {
-        let on = "\(FilesPath.many(files.map { $0.lastPathComponent })) → \(server.name):\(dir)"
+        let on = "\(FilesPath.many(files.map { $0.lastPathComponent })) → \(dir)"
         await perform(tr("Đang tải lên", "Uploading"), tr("Đã tải lên", "Uploaded"), on) { [self] in
             try await link.upload(files, to: dir, tick)
         }

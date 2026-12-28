@@ -4,12 +4,10 @@ App SSH để vào và quản lý máy chủ (VPS) từ Windows, Linux, Mac và 
 
 - SSH bằng mật khẩu hoặc key, mỗi phiên một tab.
 - Rớt mạng, tắt app, tắt máy: việc trên máy chủ vẫn chạy nhờ tmux, vào lại là thấy tiếp.
-- SFTP hai cột: máy bạn bên trái, máy chủ bên phải, kéo thả để chép.
+- SFTP hai cột: máy bạn bên trái, máy chủ bên phải, kéo thả để chép. iPhone chỉ có cột máy chủ.
 - Máy chủ, mật khẩu, key nằm trong vault mã hoá (AES-256-GCM).
-- Nhật ký chỉ lưu trên máy bạn (`~/.kick/history.tsv`).
-- Claude điều khiển được app qua MCP, khi bạn cho phép.
-
-SFTP, Nhật ký và MCP hiện chỉ có trên Windows + Linux.
+- Nhật ký chỉ lưu trên máy bạn.
+- Claude điều khiển được app qua MCP, khi bạn cho phép (Windows, Linux, Mac).
 
 ## Cài đặt
 
@@ -59,11 +57,11 @@ kick help
 
 - Cập nhật: đóng app, chạy lại đúng lệnh cài và thêm `--force`.
 - Gỡ: `cargo uninstall kick-terminal` (và `cargo uninstall kick`).
-- Dữ liệu ở `~/.kick` (Windows: `%USERPROFILE%\.kick`) vẫn còn sau khi gỡ. **Nếu vault chỉ lưu trên máy, xoá thư mục này là mất vault vĩnh viễn.**
+- Dữ liệu ở `~/.kick` (Windows: `%USERPROFILE%\.kick`, Mac: `~/Library/Application Support/KICK`) vẫn còn sau khi gỡ. **Nếu vault chỉ lưu trên máy, xoá thư mục này là mất vault vĩnh viễn.**
 
 ## Mở lần đầu
 
-Trên Windows + Linux, chọn một trong hai, đổi lại được trong Cài đặt:
+Chọn một trong hai, đổi lại được trong Cài đặt:
 
 - **Chỉ trên máy này:** không cần tài khoản hay server. Khoá mở vault nằm trong kho mật khẩu của hệ điều hành. Mất máy là mất vault.
 - **Đồng bộ nhiều máy:** cần [server riêng của bạn](#server-đồng-bộ-tự-dựng). Nhập địa chỉ server rồi đăng nhập Google.
@@ -72,13 +70,13 @@ Sau đó thêm máy chủ, bấm đúp vào thẻ để vào. Chọn chữ rồi
 
 ## Cho Claude điều khiển (MCP)
 
-Windows + Linux. App phải đang mở.
+Windows, Linux và Mac (iPhone không có). App phải đang mở.
 
 1. Trong app: **Cài đặt → Claude**, bật **Cho phép Claude điều khiển**.
 2. **Claude Code:** copy lệnh hiện ở đó, chạy trong terminal. Lệnh có dạng:
 
    ```bash
-   claude mcp add --scope user kick-terminal "<đường dẫn tới kick-terminal.exe>" mcp
+   claude mcp add --scope user kick-terminal "<đường dẫn tới app>" mcp
    ```
 
 3. **Claude Desktop:** Settings → Developer → Edit Config, dán đoạn JSON hiện trong app vào `claude_desktop_config.json`, rồi khởi động lại Claude Desktop.
@@ -118,12 +116,10 @@ Chỉ cần khi muốn đồng bộ nhiều máy. Thay `https://terminal.example
 
 Vault được mã hoá ngay trên máy (AES-256-GCM) bằng khoá server cấp riêng cho từng tài khoản (HMAC từ `VAULT_SECRET`): ai nắm cả server (nơi cất vault lẫn `VAULT_SECRET`) thì đọc được vault, nên chỉ dùng server bạn tin.
 
-App Mac + iPhone: sửa `apiBase` trong [apple/Kick/Store.swift](apple/Kick/Store.swift) thành domain của bạn trước khi build.
-
 ## Giới hạn hiện tại
 
 - App chấp nhận mọi SSH host key mà không cảnh báo. Trên mạng lạ, máy chủ giả có thể lấy được mật khẩu: nên đăng nhập bằng key.
-- Bản Mac + iPhone còn mới, ít tính năng được kiểm hơn Windows.
+- SFTP, Nhật ký, chế độ chỉ trên máy này và MCP của bản Mac + iPhone vừa viết, chưa chạy thử trên máy thật.
 
 ## Phát triển
 
@@ -146,7 +142,7 @@ Xem giao diện không cần đăng nhập: `KICK_TEST_DEMO=hosts|keys|panel|key
 
 ## English
 
-SSH client for Windows, Linux, Mac and iPhone: password or key login, tabs, sessions that survive disconnects (tmux), an encrypted vault. Windows + Linux also have two-column SFTP, a history kept on the device only, and Claude control over MCP. The app has an English interface.
+SSH client for Windows, Linux, Mac and iPhone: password or key login, tabs, sessions that survive disconnects (tmux), an encrypted vault. It also has SFTP (two columns on desktop), a history kept on the device only, and Claude control over MCP (Windows, Linux, Mac). The app has an English interface.
 
 There is no ready-made download yet; you build it with one command.
 
@@ -177,10 +173,10 @@ Choose your Team for both targets (`Kick_macOS`, `Kick_iOS`) and press Run. With
 
 **Optional CLI:** `cargo install --locked --git https://github.com/sonbeat/terminal kick`
 
-**Update:** close the app and run the same command with `--force`. **Uninstall:** `cargo uninstall kick-terminal`. Data stays in `~/.kick`; deleting it destroys a device-only vault for good.
+**Update:** close the app and run the same command with `--force`. **Uninstall:** `cargo uninstall kick-terminal`. Data stays in `~/.kick` (Mac: `~/Library/Application Support/KICK`); deleting it destroys a device-only vault for good.
 
 **First run:** keep the vault on this device only, or sync through your own server ([setup steps above](#server-đồng-bộ-tự-dựng)). Whoever controls that whole server can read the vaults on it.
 
-**Claude (MCP), Windows + Linux:** Settings → Claude, turn on the switch, then run the command shown there (Claude Code) or paste the JSON into `claude_desktop_config.json` (Claude Desktop). The app must be open. Claude never receives passwords or private keys from the app. Commands that look destructive wait for your click: a seat belt, not a fence.
+**Claude (MCP), Windows, Linux, Mac:** Settings → Claude, turn on the switch, then run the command shown there (Claude Code) or paste the JSON into `claude_desktop_config.json` (Claude Desktop). The app must be open. Claude never receives passwords or private keys from the app. Commands that look destructive wait for your click: a seat belt, not a fence.
 
-**Limits:** the app accepts any SSH host key without warning, so prefer key login on untrusted networks. The Mac + iPhone app is new and less tested.
+**Limits:** the app accepts any SSH host key without warning, so prefer key login on untrusted networks. SFTP, history, device-only mode and MCP on Mac + iPhone were just written and have not been run on a real device yet.

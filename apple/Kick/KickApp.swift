@@ -107,12 +107,21 @@ struct KickApp: App {
     @StateObject private var store = Store()
     @Environment(\.scenePhase) private var phase
 
+    #if os(macOS)
+    init() {
+        if CommandLine.arguments.dropFirst().first == "mcp" { mcpStdio() }
+    }
+    #endif
+
     var body: some Scene {
         WindowGroup {
             RootView()
                 .environmentObject(store)
                 .preferredColorScheme(.dark)
                 .tint(Theme.accent)
+                #if os(macOS)
+                .task { Mcp.shared.start(store) }
+                #endif
                 .onChange(of: phase) { _, p in
                     if p == .active { store.wake() }
                     #if os(iOS)
@@ -268,6 +277,9 @@ struct RootView: View {
         .onChange(of: selected) { _, name in
             if let name, let s = store.vault.hosts.first(where: { $0.name == name }) { store.open(s) }
         }
+        #if os(macOS)
+        .onReceive(Mcp.shared.want) { selected = $0 }
+        #endif
     }
 }
 
@@ -528,6 +540,9 @@ struct AccountView: View {
                             }
                     }
                 }
+                #if os(macOS)
+                McpSection()
+                #endif
                 Section(tr("Ngôn ngữ", "Language")) {
                     Picker(tr("Ngôn ngữ", "Language"), selection: $lang) {
                         Text("Tiếng Việt").tag("vi")
