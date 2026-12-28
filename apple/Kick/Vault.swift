@@ -160,9 +160,17 @@ enum KeyFormat {
         return VaultKey(name: name, privateKey: pem(k, comment: "kick-\(name)"), publicKey: publicLine(k, comment: "kick-\(name)"))
     }
 
-    static func importing(_ name: String, _ pem: String) throws -> VaultKey {
+    static func importing(_ name: String, _ pub: String, _ pem: String) throws -> VaultKey {
         let k = try parse(pem)
-        return VaultKey(name: name, privateKey: pem.trimmingCharacters(in: .whitespacesAndNewlines) + "\n", publicKey: publicLine(k, comment: "kick-\(name)"))
+        var line = publicLine(k, comment: "kick-\(name)")
+        let own = pub.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !own.isEmpty {
+            guard own.split(separator: " ").prefix(2) == line.split(separator: " ").prefix(2) else { throw KickError(tr("Khoá công khai không khớp khoá riêng", "Public key does not match the private key")) }
+            line = own
+        }
+        // dòng này được ghép vào lệnh shell
+        line.removeAll { $0 == "'" || $0.isNewline }
+        return VaultKey(name: name, privateKey: pem.trimmingCharacters(in: .whitespacesAndNewlines) + "\n", publicKey: line)
     }
 }
 

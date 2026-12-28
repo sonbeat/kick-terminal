@@ -220,21 +220,20 @@ final class Store: ObservableObject {
         }
     }
 
-    func addKey(_ name: String, pem: String?) async -> Bool {
+    func saveKey(_ name: String, pub: String, pem: String?, isNew: Bool) async -> VaultKey? {
         let k: VaultKey
-        do { k = try pem.map { try KeyFormat.importing(name, $0) } ?? KeyFormat.make(name) } catch {
+        do {
+            if isNew, vault.keys.contains(where: { $0.name == name }) { throw KickError(tr("Đã có khoá tên này", "A key with this name already exists")) }
+            k = try pem.map { try KeyFormat.importing(name, pub, $0) } ?? KeyFormat.make(name)
+        } catch {
             self.error = error.localizedDescription
-            return false
+            return nil
         }
         let ok = await edit { v in
-            v.keys.removeAll { $0.name == name }
-            v.keys.append(k)
+            if let i = v.keys.firstIndex(where: { $0.name == name }) { v.keys[i] = k } else { v.keys.append(k) }
         }
-        if ok {
-            copyText(k.publicKey)
-            show(tr("Đã lưu khoá, đã sao chép khoá công khai", "Key saved, public key copied"))
-        }
-        return ok
+        if ok { show(tr("Đã lưu khoá", "Key saved")) }
+        return ok ? k : nil
     }
 
     func pushKey(_ k: VaultKey, to s: Server) async {

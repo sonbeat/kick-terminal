@@ -109,12 +109,11 @@ struct KickApp: App {
 }
 
 enum SheetKind: Identifiable {
-    case server(Server?), newKey, importKey, settings
+    case server(Server?), key(VaultKey?), settings
     var id: String {
         switch self {
         case .server(let s): "server-\(s?.name ?? "")"
-        case .newKey: "newKey"
-        case .importKey: "importKey"
+        case .key(let k): "key-\(k?.name ?? "")"
         case .settings: "settings"
         }
     }
@@ -142,8 +141,7 @@ struct RootView: View {
             Group {
                 switch kind {
                 case .server(let s): ServerForm(s)
-                case .newKey: KeyForm(importing: false)
-                case .importKey: KeyForm(importing: true)
+                case .key(let k): KeyForm(k)
                 case .settings: AccountView()
                 }
             }
@@ -202,6 +200,7 @@ struct RootView: View {
                 Section(tr("Khoá SSH", "SSH keys")) {
                     ForEach(store.vault.keys) { k in
                         Menu {
+                            Button(tr("Xem, sửa khoá", "View or edit key")) { sheet = .key(k) }
                             Button(tr("Sao chép khoá công khai", "Copy public key")) { copyText(k.publicKey); store.show(tr("Đã sao chép khoá công khai", "Public key copied")) }
                             Menu(tr("Cài lên máy chủ", "Install on host")) {
                                 ForEach(store.vault.hosts) { s in
@@ -218,9 +217,7 @@ struct RootView: View {
                         #endif
                         .listRowBackground(Theme.card)
                     }
-                    Button { sheet = .newKey } label: { Label(tr("Tạo khoá mới", "New key"), systemImage: "plus") }
-                        .listRowBackground(Theme.card)
-                    Button { sheet = .importKey } label: { Label(tr("Nhập khoá có sẵn", "Import key"), systemImage: "square.and.arrow.down") }
+                    Button { sheet = .key(nil) } label: { Label(tr("Thêm khoá", "New key"), systemImage: "plus") }
                         .listRowBackground(Theme.card)
                 }
             }
@@ -477,37 +474,62 @@ struct ServerForm: View {
 struct KeyForm: View {
     @EnvironmentObject var store: Store
     @Environment(\.dismiss) private var dismiss
-    let importing: Bool
-    @State private var name = ""
-    @State private var pem = ""
+    @State private var old: VaultKey?
+    @State private var name: String
+    @State private var pub: String
+    @State private var pem: String
+
+    init(_ key: VaultKey?) {
+        _old = State(initialValue: key)
+        _name = State(initialValue: key?.name ?? "")
+        _pub = State(initialValue: key?.publicKey ?? "")
+        _pem = State(initialValue: key?.privateKey ?? "")
+    }
+
+    private var blank: Bool { (pub + pem).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
     var body: some View {
         NavigationStack {
             Form {
-                TextField(tr("Tên khoá, vd: kick-main", "Key name, e.g. kick-main"), text: $name).plain()
-                if importing {
-                    Section(tr("Khoá riêng OpenSSH (ed25519)", "OpenSSH private key (ed25519)")) {
-                        TextEditor(text: $pem)
-                            .font(.system(.caption, design: .monospaced))
-                            .frame(minHeight: 160)
-                            .plain()
-                    }
+                if old == nil {
+                    TextField(tr("Tên khoá, vd: kick-main", "Key name, e.g. kick-main"), text: $name).plain()
                 }
+                area(tr("Khoá công khai (trống thì tự tính)", "Public key (derived if empty)"), $pub, 80)
+                area(tr("Khoá riêng (không gửi cho ai)", "Private key (never share it)"), $pem, 180)
             }
             .formStyle(.grouped)
             .kickBackground()
-            .navigationTitle(importing ? tr("Nhập khoá", "Import key") : tr("Tạo khoá ed25519", "New ed25519 key"))
+            .navigationTitle(old?.name ?? tr("Thêm khoá", "New key"))
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button(tr("Huỷ", "Cancel")) { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) { Button(tr("Đóng", "Close")) { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button(importing ? tr("Lưu", "Save") : tr("Tạo", "Create")) { Task { if await store.addKey(name, pem: importing ? pem : nil) { dismiss() } } }
-                        .disabled(name.isEmpty || (importing && pem.isEmpty))
+                    Button(old == nil && blank ? tr("Tạo ed25519", "Generate ed25519") : tr("Lưu", "Save")) { Task { await save() } }
+                        .disabled(name.isEmpty)
                 }
             }
         }
         #if os(macOS)
-        .frame(minWidth: 440, minHeight: importing ? 380 : 200)
+        .frame(minWidth: 480, minHeight: 480)
         #endif
+    }
+
+    private func area(_ title: String, _ text: Binding<String>, _ height: CGFloat) -> some View {
+        Section(title) {
+            TextEditor(text: text)
+                .font(.system(.caption, design: .monospaced))
+                .frame(minHeight: height)
+                .plain()
+            if !text.wrappedValue.isEmpty {
+                Button(tr("Sao chép", "Copy")) { copyText(text.wrappedValue); store.show(tr("Đã sao chép", "Copied")) }
+            }
+        }
+    }
+
+    private func save() async {
+        // chỉ đổi khoá riêng: tự tính lại
+        let stale = old.map { $0.publicKey == pub && $0.privateKey != pem } ?? false
+        guard let k = await store.saveKey(name, pub: stale ? "" : pub, pem: old == nil && blank ? nil : pem, isNew: old == nil) else { return }
+        (old, pub, pem) = (k, k.publicKey, k.privateKey)
     }
 }
 

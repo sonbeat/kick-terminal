@@ -41,7 +41,7 @@ fn yes() -> bool {
     true
 }
 
-#[derive(Serialize, Deserialize, Clone)]
+#[derive(Serialize, Deserialize, Clone, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct Key {
     pub name: String,
@@ -342,9 +342,18 @@ pub fn keygen(name: &str) -> Result<Key> {
     })
 }
 
-pub fn import_key(name: &str, pem: &str) -> Result<Key> {
-    let k = russh::keys::decode_secret_key(pem, None).context(tr("key lỗi hoặc có passphrase", "invalid key or it has a passphrase"))?;
-    Ok(Key { name: name.into(), private_key: pem.trim().to_string() + "\n", public_key: k.public_key().to_openssh()? })
+pub fn import_key(name: &str, public: &str, pem: &str) -> Result<Key> {
+    if pem.trim().is_empty() { bail!(tr("Thiếu khoá riêng", "Private key is missing")) }
+    let k = russh::keys::decode_secret_key(pem.trim(), None).context(tr("Khoá riêng lỗi hoặc có passphrase", "Invalid private key or it has a passphrase"))?;
+    let mut line = k.public_key().to_openssh()?;
+    if !public.trim().is_empty() {
+        let p = russh::keys::PublicKey::from_openssh(public.trim()).context(tr("Khoá công khai lỗi", "Invalid public key"))?;
+        if p.key_data() != k.public_key().key_data() { bail!(tr("Khoá công khai không khớp khoá riêng", "Public key does not match the private key")) }
+        line = public.trim().into();
+    }
+    // dòng này được ghép vào lệnh shell
+    line.retain(|c| c != '\'' && !c.is_control());
+    Ok(Key { name: name.into(), private_key: pem.trim().to_string() + "\n", public_key: line })
 }
 
 #[cfg(test)]
@@ -360,7 +369,12 @@ mod tests {
         let back = open(&s, "pw").unwrap();
         assert_eq!(back.keys[0].public_key, v.keys[0].public_key);
         assert!(back.keys[0].public_key.starts_with("ssh-ed25519 "));
-        import_key("x", &back.keys[0].private_key).unwrap();
+        let k = &back.keys[0];
+        assert_eq!(import_key("x", "", &k.private_key).unwrap().public_key, k.public_key);
+        let own = format!("{} me'; rm x", k.public_key.rsplit_once(' ').unwrap().0);
+        assert_eq!(import_key("x", &own, &k.private_key).unwrap().public_key, own.replace('\'', ""));
+        assert!(import_key("x", &keygen("y").unwrap().public_key, &k.private_key).is_err());
+        assert!(import_key("x", &k.public_key, "").is_err());
         assert_eq!(pct("a%40kick.vn+x%C3%A1"), "a@kick.vn xá");
         assert_eq!(pct("100%"), "100%");
     }

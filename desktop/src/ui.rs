@@ -114,6 +114,28 @@ pub fn area(ui: &mut Ui, value: &mut String, hint: &str, rows: usize, mono: bool
     .inner
 }
 
+/// Ô khoá sửa được, có nút sao chép
+pub fn key_area(ui: &mut Ui, title: &str, value: &mut String, hint: &str, rows: usize) -> bool {
+    let mut copied = false;
+    ui.add_space(6.0);
+    ui.horizontal(|ui| {
+        ui.label(RichText::new(title).font(medium(12.5)).color(pal().text_soft));
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            if !value.is_empty() && icon_button(ui, egui_phosphor::regular::COPY, 28.0).clicked() {
+                ui.ctx().copy_text(value.clone());
+                copied = true;
+            }
+        });
+    });
+    Frame::new().fill(pal().field).stroke(Stroke::new(1.0, pal().field_border)).corner_radius(8).inner_margin(Margin::symmetric(12, 10)).show(ui, |ui| {
+        ScrollArea::vertical().id_salt(title).max_height(rows as f32 * 17.0).show(ui, |ui| {
+            let te = TextEdit::multiline(value).hint_text(RichText::new(hint).color(pal().muted)).frame(Frame::NONE);
+            ui.add(te.font(FontId::monospace(12.5)).text_color(pal().text).desired_rows(rows).desired_width(f32::INFINITY))
+        });
+    });
+    copied
+}
+
 /// Checkbox tự vẽ: dấu tích tròn
 pub fn check(ui: &mut Ui, on: &mut bool, text: &str) -> Response {
     let g = ui.painter().layout_no_wrap(text.into(), regular(14.0), pal().text);

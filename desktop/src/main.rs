@@ -48,9 +48,7 @@ enum Done {
 
 enum Panel {
     Host { old: Option<String>, h: Host, port: String, auth: usize },
-    NewKey(String),
-    Import(String, String),
-    Key(String, Option<usize>),
+    Key { old: Option<vault::Key>, k: vault::Key, target: Option<usize> },
 }
 
 enum Act {
@@ -90,7 +88,6 @@ struct App {
     next_id: u64,
     search: String,
     panel: Option<Panel>,
-    key_menu: bool,
     confirm: Option<Confirm<Act>>,
     toast: Option<(String, bool, Instant)>,
     master: String,
@@ -127,7 +124,6 @@ impl App {
             next_id: 0,
             search: String::new(),
             panel: None,
-            key_menu: false,
             confirm: None,
             toast: None,
             master: String::new(),
@@ -160,7 +156,11 @@ impl App {
             "panel" => self.open_host(self.vault.hosts.first().cloned()),
             "key" => {
                 self.page = Page::Keys;
-                self.panel = Some(Panel::Key("sonbeat-pc".into(), None));
+                self.open_key(self.vault.keys.first().cloned());
+            }
+            "newkey" => {
+                self.page = Page::Keys;
+                self.open_key(None);
             }
             "login" => self.stage = Stage::Login,
             "unlock" => self.stage = Stage::Unlock,
@@ -662,46 +662,8 @@ impl App {
     }
 
     fn keys(&mut self, ui: &mut Ui) {
-        let (r, _) = ui.allocate_exact_size(vec2(150.0, 40.0), Sense::hover());
-        let main = Rect::from_min_size(r.min, vec2(116.0, 40.0));
-        let caret = Rect::from_min_max(pos2(main.right(), r.top()), r.max);
-        let (m, c) = (ui.interact(main, Id::unique("newkey"), Sense::click()), ui.interact(caret, Id::unique("newkey_caret"), Sense::click()));
-        let p = ui.painter();
-        p.rect(r, 8, Color32::TRANSPARENT, Stroke::new(1.0, pal().outline), StrokeKind::Inside);
-        for (rr, h) in [(main, m.hovered()), (caret, c.hovered())] {
-            if h {
-                p.rect_filled(rr.shrink(1.0), 7, pal().hover);
-            }
-        }
-        p.vline(main.right(), r.y_range().shrink(6.0), Stroke::new(1.0, pal().outline));
-        p.text(main.center(), Align2::CENTER_CENTER, format!("{}  {}", ic::PLUS, tr("Tạo khoá", "New key")), semibold(13.5), pal().text);
-        p.text(caret.center(), Align2::CENTER_CENTER, ic::CARET_DOWN, regular(13.0), pal().text_soft);
-        if m.clicked() {
-            self.panel = Some(Panel::NewKey(String::new()));
-        }
-        if c.clicked() {
-            self.key_menu = !self.key_menu;
-        }
-        if self.key_menu {
-            let mr = Rect::from_min_size(pos2(r.left(), r.bottom() + 4.0), vec2(200.0, 80.0));
-            Area::new(Id::unique("keymenu")).order(Order::Foreground).fixed_pos(mr.min).show(ui.ctx(), |ui| {
-                ui.painter().rect(mr, 8, pal().surface, Stroke::new(1.0, pal().outline), StrokeKind::Inside);
-                for (k, (icon, name)) in [(ic::KEY, tr("Tạo khoá ED25519", "Generate ED25519 key")), (ic::FILE_ARROW_UP, tr("Nhập khoá có sẵn", "Import existing key"))].into_iter().enumerate() {
-                    let ir = Rect::from_min_size(mr.min + vec2(4.0, 4.0 + k as f32 * 36.0), vec2(192.0, 36.0));
-                    let resp = ui.interact(ir, Id::unique(("keymenu", k)), Sense::click());
-                    if resp.hovered() {
-                        ui.painter().rect_filled(ir, 6, pal().hover);
-                    }
-                    ui.painter().text(pos2(ir.left() + 12.0, ir.center().y), Align2::LEFT_CENTER, format!("{icon}  {name}"), regular(14.0), pal().text);
-                    if resp.clicked() {
-                        self.panel = Some(if k == 0 { Panel::NewKey(String::new()) } else { Panel::Import(String::new(), String::new()) });
-                        self.key_menu = false;
-                    }
-                }
-            });
-            if ui.input(|i| i.pointer.primary_pressed() && i.pointer.interact_pos().is_some_and(|a| !mr.contains(a) && !caret.contains(a))) {
-                self.key_menu = false;
-            }
+        if button(ui, &format!("{}  {}", ic::PLUS, tr("Thêm khoá", "New key")), Kind::Ghost).clicked() {
+            self.open_key(None);
         }
         ui.add_space(22.0);
         ui.label(RichText::new(tr("Khoá SSH", "Keys")).font(semibold(15.0)));
@@ -718,7 +680,7 @@ impl App {
                 let name = names[i].clone();
                 match hit {
                     CardHit::Delete => app.confirm = Some(del_key(&name)),
-                    _ => app.panel = Some(Panel::Key(name, None)),
+                    _ => app.open_key(app.vault.keys.iter().find(|k| k.name == name).cloned()),
                 }
             })
         });
@@ -889,9 +851,8 @@ impl App {
         let title = match &self.panel {
             Some(Panel::Host { old: Some(_), .. }) => tr("Sửa máy chủ", "Edit host").to_string(),
             Some(Panel::Host { .. }) => tr("Thêm máy chủ", "New host").into(),
-            Some(Panel::NewKey(_)) => tr("Tạo khoá", "New key").into(),
-            Some(Panel::Import(..)) => tr("Nhập khoá", "Import key").into(),
-            Some(Panel::Key(n, _)) => n.clone(),
+            Some(Panel::Key { old: Some(k), .. }) => k.name.clone(),
+            Some(Panel::Key { .. }) => tr("Thêm khoá", "New key").into(),
             None => return,
         };
         let mut closed = false;
@@ -975,99 +936,91 @@ impl App {
                     }
                 });
             }
-            Panel::NewKey(name) => {
-                label(&mut ui, tr("Tên khoá", "Key name"));
-                let f = field(&mut ui, name, tr("vd: laptop", "e.g. laptop"), false);
-                ui.add_space(18.0);
-                if (button(&mut ui, tr("Tạo khoá ED25519", "Generate ED25519 key"), Kind::Primary).clicked() || f.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter))) && !name.trim().is_empty() {
-                    let n = name.trim().to_string();
-                    act = Some(Box::new(move |a| {
-                        a.panel = Some(Panel::Key(n.clone(), None));
-                        a.edit(tr("Đã tạo khoá", "Key created"), move |v| {
-                            let k = vault::keygen(&n)?;
-                            v.keys.retain(|x| x.name != k.name);
-                            v.keys.push(k);
-                            Ok(())
-                        })
-                    }));
-                }
-            }
-            Panel::Import(name, pem) => {
-                label(&mut ui, tr("Tên khoá", "Key name"));
-                field(&mut ui, name, tr("vd: id_ed25519", "e.g. id_ed25519"), false);
-                label(&mut ui, tr("Khoá riêng", "Private key"));
-                let (dr, dresp) = ui.allocate_exact_size(vec2(ui.available_width(), 72.0), Sense::click());
-                let hover = dresp.hovered() || ui.input(|i| !i.raw.hovered_files.is_empty());
-                ui.painter().rect(dr, 10, if hover { pal().accent_bg } else { pal().field }, Stroke::new(1.0, if hover { pal().accent } else { pal().field_border }), StrokeKind::Inside);
-                ui.painter().text(dr.center(), Align2::CENTER_CENTER, format!("{}  {}", ic::FILE_ARROW_UP, tr("Kéo file khoá vào đây hoặc bấm để chọn", "Drop a key file here or click to choose")), regular(13.5), pal().text_soft);
-                let mut path = ui.input(|i| i.raw.dropped_files.first().map(|f| f.path().to_path_buf()).filter(|p| p.is_file()));
-                if dresp.clicked() {
-                    path = rfd::FileDialog::new().set_directory(std::env::home_dir().unwrap_or_default().join(".ssh")).pick_file();
-                }
-                if let Some(pth) = path {
-                    *pem = std::fs::read_to_string(&pth).unwrap_or_default();
-                    if name.is_empty() {
-                        *name = pth.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+            Panel::Key { old, k, target } => {
+                ScrollArea::vertical().id_salt("keyform").show(&mut ui, |ui| {
+                    if old.is_none() {
+                        label(ui, tr("Tên khoá", "Key name"));
+                        field(ui, &mut k.name, tr("vd: laptop", "e.g. laptop"), false);
                     }
-                }
-                ui.add_space(8.0);
-                ui::area(&mut ui, pem, "-----BEGIN OPENSSH PRIVATE KEY-----", 6, true);
-                ui.add_space(18.0);
-                if button(&mut ui, tr("Nhập", "Import"), Kind::Primary).clicked() && !name.trim().is_empty() && !pem.trim().is_empty() {
-                    let (n, p) = (name.trim().to_string(), pem.clone());
-                    act = Some(Box::new(move |a| {
-                        a.panel = Some(Panel::Key(n.clone(), None));
-                        a.edit(tr("Đã nhập khoá", "Key imported"), move |v| {
-                            let k = vault::import_key(&n, &p)?;
-                            v.keys.retain(|x| x.name != k.name);
-                            v.keys.push(k);
-                            Ok(())
-                        })
-                    }));
-                }
-            }
-            Panel::Key(name, target) => {
-                let Some(k) = self.vault.keys.iter().find(|k| k.name == *name) else {
-                    ui.spinner();
-                    return;
-                };
-                label(&mut ui, tr("Loại", "Type"));
-                ui.label(kind(&k.public_key));
-                label(&mut ui, tr("Khoá công khai", "Public key"));
-                Frame::new().fill(pal().field).stroke(Stroke::new(1.0, pal().field_border)).corner_radius(8).inner_margin(12).show(&mut ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    ui.add(Label::new(RichText::new(&k.public_key).font(FontId::monospace(12.0)).color(pal().text_soft)).selectable(true).wrap());
-                });
-                ui.add_space(10.0);
-                if button(&mut ui, &format!("{}  {}", ic::COPY, tr("Sao chép khoá công khai", "Copy public key")), Kind::Ghost).clicked() {
-                    let pk = k.public_key.clone();
-                    act = Some(Box::new(move |a| {
-                        a.ctx.copy_text(pk);
-                        a.toast(tr("Đã sao chép", "Copied"), false);
-                    }));
-                }
-                label(&mut ui, tr("Cài lên máy chủ", "Install on VPS"));
-                if let Some(i) = ui::select(&mut ui, Id::unique("pushhost"), &hosts, *target, if hosts.is_empty() { tr("Chưa có máy chủ", "No hosts yet") } else { tr("Chọn máy chủ", "Choose host") }) {
-                    *target = Some(i);
-                }
-                ui.add_space(10.0);
-                let (kn, tg) = (name.clone(), target.and_then(|i| hosts.get(i).cloned()));
-                ui.horizontal(|ui| {
-                    if button(ui, tr("Cài khoá", "Install key"), Kind::Primary).clicked() {
-                        act = Some(Box::new(move |a| match tg {
-                            Some(t) => a.push_key(kn, t),
-                            None => a.toast(tr("Chưa chọn máy chủ", "No host selected"), true),
-                        }));
+                    let copied = ui::key_area(ui, tr("Khoá công khai", "Public key"), &mut k.public_key, tr("Để trống thì tự tính từ khoá riêng", "Leave empty to derive it from the private key"), 4)
+                        | ui::key_area(ui, tr("Khoá riêng (không gửi cho ai)", "Private key (never share it)"), &mut k.private_key, "-----BEGIN OPENSSH PRIVATE KEY-----", 10);
+                    if copied {
+                        act = Some(Box::new(|a| a.toast(tr("Đã sao chép", "Copied"), false)));
                     }
-                    let n = name.clone();
-                    if button(ui, tr("Xoá khoá", "Delete key"), Kind::Ghost).clicked() {
-                        act = Some(Box::new(move |a| a.confirm = Some(del_key(&n))));
+                    ui.add_space(8.0);
+                    let blank = k.public_key.trim().is_empty() && k.private_key.trim().is_empty();
+                    let mut path = ui.input(|i| i.raw.dropped_files.first().map(|f| f.path().to_path_buf()).filter(|p| p.is_file()));
+                    ui.horizontal(|ui| {
+                        let gen_new = old.is_none() && blank;
+                        if button(ui, if gen_new { tr("Tạo khoá ED25519", "Generate ED25519 key") } else { tr("Lưu", "Save") }, Kind::Primary).clicked() {
+                            let (o, k) = (old.clone(), k.clone());
+                            act = Some(Box::new(move |a| a.save_key(o, k, gen_new)));
+                        }
+                        if button(ui, &format!("{}  {}", ic::FILE_ARROW_UP, tr("Chọn file khoá", "Choose key file")), Kind::Ghost).clicked() {
+                            path = rfd::FileDialog::new().set_directory(std::env::home_dir().unwrap_or_default().join(".ssh")).pick_file();
+                        }
+                    });
+                    if let Some(p) = path {
+                        k.private_key = std::fs::read_to_string(&p).unwrap_or_default();
+                        k.public_key.clear();
+                        if k.name.is_empty() {
+                            k.name = p.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+                        }
                     }
+                    let Some(name) = old.as_ref().map(|o| o.name.clone()) else { return };
+                    label(ui, tr("Cài lên máy chủ", "Install on VPS"));
+                    if let Some(i) = ui::select(ui, Id::unique("pushhost"), &hosts, *target, if hosts.is_empty() { tr("Chưa có máy chủ", "No hosts yet") } else { tr("Chọn máy chủ", "Choose host") }) {
+                        *target = Some(i);
+                    }
+                    ui.add_space(10.0);
+                    let tg = target.and_then(|i| hosts.get(i).cloned());
+                    ui.horizontal(|ui| {
+                        let n = name.clone();
+                        if button(ui, tr("Cài khoá", "Install key"), Kind::Ghost).clicked() {
+                            act = Some(Box::new(move |a| match tg {
+                                Some(t) => a.push_key(n, t),
+                                None => a.toast(tr("Chưa chọn máy chủ", "No host selected"), true),
+                            }));
+                        }
+                        if button(ui, tr("Xoá khoá", "Delete key"), Kind::Ghost).clicked() {
+                            act = Some(Box::new(move |a| a.confirm = Some(del_key(&name))));
+                        }
+                    });
                 });
             }
         }
         if let Some(f) = act {
             f(self);
+        }
+    }
+
+    fn open_key(&mut self, old: Option<vault::Key>) {
+        self.panel = Some(Panel::Key { k: old.clone().unwrap_or_default(), old, target: None });
+    }
+
+    fn save_key(&mut self, old: Option<vault::Key>, k: vault::Key, gen_new: bool) {
+        let name = k.name.trim();
+        if name.is_empty() {
+            return self.toast(tr("Chưa đặt tên khoá", "Key name is missing"), true);
+        }
+        if old.is_none() && self.vault.keys.iter().any(|x| x.name == name) {
+            return self.toast(tr("Đã có khoá tên này", "A key with this name already exists"), true);
+        }
+        // chỉ đổi khoá riêng: tự tính lại
+        let stale = old.is_some_and(|o| o.public_key == k.public_key && o.private_key != k.private_key);
+        let made = if gen_new { vault::keygen(name) } else { vault::import_key(name, if stale { "" } else { &k.public_key }, &k.private_key) };
+        match made {
+            Ok(k) => {
+                self.open_key(Some(k.clone()));
+                self.edit(if gen_new { tr("Đã tạo khoá", "Key created") } else { tr("Đã lưu khoá", "Key saved") }, move |v| {
+                    match v.keys.iter_mut().find(|x| x.name == k.name) {
+                        Some(x) => *x = k,
+                        None => v.keys.push(k),
+                    }
+                    Ok(())
+                });
+            }
+            Err(e) => self.toast(format!("{e:#}"), true),
         }
     }
 

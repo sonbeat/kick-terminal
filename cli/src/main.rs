@@ -83,13 +83,13 @@ async fn menu() -> Result<()> {
 
 fn keygen(name: &str) -> Result<()> {
     let k = vault::keygen(name)?;
-    let public = k.public_key.clone();
+    let (public, private) = (k.public_key.clone(), k.private_key.clone());
     edit(|v| {
         v.keys.retain(|x| x.name != k.name);
         v.keys.push(k);
         Ok(())
     })?;
-    Ok(println!("public key ({} kick push-key {name} <vps>):\n{public}", tr("dán vào VPS hoặc dùng:", "paste it on the VPS or run:")))
+    Ok(println!("public key ({} kick push-key {name} <vps>):\n{public}\n\nprivate key ({}):\n{private}", tr("dán vào VPS hoặc dùng:", "paste it on the VPS or run:"), tr("không gửi cho ai", "never share it")))
 }
 
 async fn run() -> Result<()> {
@@ -116,7 +116,7 @@ async fn run() -> Result<()> {
         }),
         ["keygen", name] => keygen(name),
         ["import", name, file] => {
-            let k = vault::import_key(name, &std::fs::read_to_string(file)?)?;
+            let k = vault::import_key(name, "", &std::fs::read_to_string(file)?)?;
             edit(|v| {
                 v.keys.retain(|x| x.name != k.name);
                 v.keys.push(k);
