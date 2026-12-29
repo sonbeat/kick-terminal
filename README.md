@@ -11,9 +11,18 @@ App SSH để vào và quản lý máy chủ (VPS) từ Windows, Linux, Mac và 
 
 ## Cài đặt
 
-Chưa có bản tải sẵn: máy bạn sẽ tự build từ mã nguồn, một lệnh, lần đầu mất vài phút trở lên.
+### Windows 10, 11
 
-### Windows
+**[Tải KICK-Terminal-Setup.exe](https://github.com/sonbeat/terminal/releases/latest/download/KICK-Terminal-Setup.exe)**, mở lên là cài, không cần quyền admin.
+
+File chưa có chữ ký số nên Windows có thể hiện "Windows protected your PC": bấm **More info → Run anyway**. Mã SHA-256 để đối chiếu nằm ở trang [Releases](https://github.com/sonbeat/terminal/releases).
+
+- Cập nhật: tải bản mới, cài đè lên.
+- Gỡ: Settings → Apps → KICK Terminal.
+
+Linux, Mac và iPhone chưa có bản tải sẵn, phải build từ mã nguồn như dưới đây.
+
+### Windows, tự build
 
 1. Cài [Visual Studio Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/), tích **Desktop development with C++**.
 2. Cài Rust từ [rustup.rs](https://rustup.rs), rồi mở cửa sổ PowerShell **mới**.
@@ -53,11 +62,11 @@ cargo install --locked --git https://github.com/sonbeat/terminal kick
 kick help
 ```
 
-### Cập nhật, gỡ
+### Cập nhật, gỡ bản tự build
 
 - Cập nhật: đóng app, chạy lại đúng lệnh cài và thêm `--force`.
 - Gỡ: `cargo uninstall kick-terminal` (và `cargo uninstall kick`).
-- Dữ liệu ở `~/.kick` (Windows: `%USERPROFILE%\.kick`, Mac: `~/Library/Application Support/KICK`) vẫn còn sau khi gỡ. **Nếu vault chỉ lưu trên máy, xoá thư mục này là mất vault vĩnh viễn.**
+- Cài kiểu nào thì dữ liệu cũng ở `~/.kick` (Windows: `%USERPROFILE%\.kick`, Mac: `~/Library/Application Support/KICK`) vẫn còn sau khi gỡ. **Nếu vault chỉ lưu trên máy, xoá thư mục này là mất vault vĩnh viễn.**
 
 ## Mở lần đầu
 
@@ -136,6 +145,13 @@ cargo test
 cd server && go test ./...
 ```
 
+Đóng gói bản cài Windows ([Inno Setup 6](https://jrsoftware.org/isinfo.php)), trong PowerShell:
+
+```powershell
+$env:RUSTFLAGS="-C target-feature=+crt-static"; cargo build --release --locked -p kick-terminal
+iscc "/DSrc=$PWD\target\release\kick-terminal.exe" /DAppVer=0.1.0 installer\setup.iss
+```
+
 Chạy cả test vault của server: `docker run -d -p 127.0.0.1:9000:8080 rclone/rclone serve s3 --auth-key minioadmin,minioadmin --addr :8080 /data`, rồi đặt `TEST_S3=127.0.0.1:9000` khi chạy `go test`.
 
 Xem giao diện không cần đăng nhập: `KICK_TEST_DEMO=hosts|keys|panel|key|newkey|log|local|login|unlock|settings`, hoặc `KICK_TEST_DEMO=term|sftp KICK_TEST_SSH=user:pass@host:port`. `KICK_HOME` đổi thư mục dữ liệu.
@@ -144,9 +160,11 @@ Xem giao diện không cần đăng nhập: `KICK_TEST_DEMO=hosts|keys|panel|key
 
 SSH client for Windows, Linux, Mac and iPhone: password or key login, tabs, sessions that survive disconnects (tmux), an encrypted vault. It also has SFTP (two columns on desktop), a history kept on the device only, and Claude control over MCP (Windows, Linux, Mac). The app has an English interface.
 
-There is no ready-made download yet; you build it with one command.
+**Windows 10, 11:** [download KICK-Terminal-Setup.exe](https://github.com/sonbeat/terminal/releases/latest/download/KICK-Terminal-Setup.exe) and open it; no admin rights needed. The file is not code-signed, so Windows may show "Windows protected your PC": click **More info → Run anyway**. To update, install the new version over the old one.
 
-**Windows:** install [Visual Studio Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/) with **Desktop development with C++**, then Rust from [rustup.rs](https://rustup.rs), open a new PowerShell window and run:
+Linux, Mac and iPhone have no ready-made download yet; build from source as below.
+
+**Windows, from source:** install [Visual Studio Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/) with **Desktop development with C++**, then Rust from [rustup.rs](https://rustup.rs), open a new PowerShell window and run:
 
 ```powershell
 cargo install --locked --git https://github.com/sonbeat/terminal kick-terminal
@@ -173,7 +191,7 @@ Choose your Team for both targets (`Kick_macOS`, `Kick_iOS`) and press Run. With
 
 **Optional CLI:** `cargo install --locked --git https://github.com/sonbeat/terminal kick`
 
-**Update:** close the app and run the same command with `--force`. **Uninstall:** `cargo uninstall kick-terminal`. Data stays in `~/.kick` (Mac: `~/Library/Application Support/KICK`); deleting it destroys a device-only vault for good.
+**Update a source build:** close the app and run the same command with `--force`. **Uninstall:** Settings → Apps, or `cargo uninstall kick-terminal` for a source build. Data stays in `~/.kick` (Mac: `~/Library/Application Support/KICK`); deleting it destroys a device-only vault for good.
 
 **First run:** keep the vault on this device only, or sync through your own server ([setup steps above](#server-đồng-bộ-tự-dựng)). Whoever controls that whole server can read the vaults on it.
 
