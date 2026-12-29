@@ -287,7 +287,11 @@ impl App {
 }
 
 pub fn setup(json_: bool) -> String {
-    let exe = std::env::current_exe().unwrap_or_default().display().to_string();
+    let mut exe = std::env::current_exe().unwrap_or_default().display().to_string();
+    // bản Store: gọi qua alias
+    if exe.contains("\\WindowsApps\\") {
+        exe = format!("{}\\Microsoft\\WindowsApps\\kick-terminal.exe", std::env::var("LOCALAPPDATA").unwrap_or_default());
+    }
     if json_ {
         return serde_json::to_string_pretty(&json!({"mcpServers": {"kick-terminal": {"command": exe, "args": ["mcp"]}}})).unwrap();
     }

@@ -146,9 +146,9 @@ impl App {
 
     // Chụp kiểm tra UI không cần đăng nhập: KICK_TEST_DEMO=hosts|keys|panel|login
     fn demo(&mut self, page: &str) {
-        let host = |n: &str, u: &str| Host { name: n.into(), host: format!("{n}.kick.vn"), port: 22, user: u.into(), tmux: true, ..Default::default() };
-        self.vault.hosts = vec![host("vps-sg", "root"), host("kick-link-api", "deploy"), host("litepod", "root"), host("dua", "ubuntu")];
-        self.vault.keys = ["sonbeat-pc", "macbook"].iter().filter_map(|n| vault::keygen(n).ok()).collect();
+        let host = |n: &str, u: &str| Host { name: n.into(), host: format!("{n}.example.com"), port: 22, user: u.into(), tmux: true, ..Default::default() };
+        self.vault.hosts = vec![host("web-01", "root"), host("api", "deploy"), host("database", "root"), host("staging", "ubuntu")];
+        self.vault.keys = ["laptop", "macbook"].iter().filter_map(|n| vault::keygen(n).ok()).collect();
         self.email = Some("demo@kick.vn".into());
         self.stage = Stage::Main;
         match page {
@@ -172,17 +172,17 @@ impl App {
             "log" => {
                 self.page = Page::Log;
                 self.log(false, tr("Đã đăng nhập", "Signed in"), "demo@kick.vn");
-                self.log(false, tr("Đã kết nối", "Connected"), "vps-sg");
-                self.log(true, tr("Mất kết nối", "Connection lost"), "vps-sg · đứt kết nối");
-                self.log(false, tr("Đã lưu khoá", "Key saved"), "sonbeat-pc");
+                self.log(false, tr("Đã kết nối", "Connected"), "web-01");
+                self.log(true, tr("Mất kết nối", "Connection lost"), "web-01 · đứt kết nối");
+                self.log(false, tr("Đã lưu khoá", "Key saved"), "laptop");
             }
             "term" | "sftp" => {
                 let spec = std::env::var("KICK_TEST_SSH").unwrap_or_default();
                 let (cred, addr) = spec.rsplit_once('@').unwrap_or(("root:", &spec));
                 let (user, password) = cred.split_once(':').unwrap_or((cred, ""));
                 let (h, port) = addr.rsplit_once(':').map(|(h, p)| (h, p.parse().unwrap_or(22))).unwrap_or((addr, 22));
-                self.vault.hosts.push(Host { name: "test".into(), host: h.into(), port, user: user.into(), password: password.into(), tmux: true, ..Default::default() });
-                self.connect("test");
+                self.vault.hosts.push(Host { name: "prod".into(), host: h.into(), port, user: user.into(), password: password.into(), tmux: true, ..Default::default() });
+                self.connect("prod");
                 if page == "sftp" {
                     self.toggle_files(0);
                 }

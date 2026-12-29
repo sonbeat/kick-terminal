@@ -149,7 +149,8 @@ cd server && go test ./...
 
 ```powershell
 $env:RUSTFLAGS="-C target-feature=+crt-static"; cargo build --release --locked -p kick-terminal
-iscc "/DSrc=$PWD\target\release\kick-terminal.exe" /DAppVer=0.1.0 installer\setup.iss
+iscc "/DSrc=$PWD\target\release\kick-terminal.exe" /DAppVer=1.0.0 installer\setup.iss
+installer\msix.ps1 -Exe target\release\kick-terminal.exe   # gói Microsoft Store
 ```
 
 Chạy cả test vault của server: `docker run -d -p 127.0.0.1:9000:8080 rclone/rclone serve s3 --auth-key minioadmin,minioadmin --addr :8080 /data`, rồi đặt `TEST_S3=127.0.0.1:9000` khi chạy `go test`.
