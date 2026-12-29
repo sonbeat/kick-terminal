@@ -90,6 +90,7 @@ struct Emu {
 
 pub struct Session {
     pub name: String,
+    pub at: (String, u16),
     emu: Arc<Mutex<Emu>>,
     tx: UnboundedSender<Cmd>,
     state: Arc<Mutex<State>>,
@@ -112,7 +113,7 @@ impl Session {
         let emu = Arc::new(Mutex::new(Emu { term, parser: Processor::new() }));
         let state = Arc::new(Mutex::new(State::Connecting));
         rt.spawn(run(h.clone(), k, rx, emu.clone(), state.clone(), ctx.clone()));
-        Session { name: h.name, emu, tx, state, extra, size: (100, 30), wheel: 0.0, id: Id::unique(("term", n)), files: None, show_files: false, seen: State::Connecting, since: None }
+        Session { name: h.name, at: (h.host, h.port), emu, tx, state, extra, size: (100, 30), wheel: 0.0, id: Id::unique(("term", n)), files: None, show_files: false, seen: State::Connecting, since: None }
     }
 
     pub fn state(&self) -> State {
@@ -507,7 +508,7 @@ async fn run(h: Host, k: Option<SshKey>, mut rx: UnboundedReceiver<Cmd>, emu: Ar
                 set(State::Closed);
                 false
             }
-            Err(e) if ever => {
+            Err(e) if ever && !ssh::key_changed(&e.to_string()) => {
                 set(State::Lost(format!("{e:#}"), wait));
                 true
             }

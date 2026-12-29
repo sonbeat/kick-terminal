@@ -159,7 +159,17 @@ fn find<'a>(v: &'a Vault, name: &str) -> Result<(&'a Host, Option<&'a vault::Key
 async fn connect(v: &Vault, name: &str) -> Result<()> {
     let (h, k) = find(v, name)?;
     print!("\x1b]0;{name}\x07");
-    ssh::run(h, k).await
+    match ssh::run(h, k).await {
+        Err(e) if ssh::key_changed(&e.to_string()) => {
+            println!("{e}\n{}", tr("Nếu bạn không cài lại máy chủ, có thể đây là máy chủ giả.", "If you did not reinstall this host, it may be an impostor."));
+            if Confirm::new().with_prompt(tr("Tin khoá mới?", "Trust the new key?")).default(false).interact()? {
+                ssh::trust(&h.host, h.port)?;
+                return ssh::run(h, k).await;
+            }
+            Ok(())
+        }
+        r => r,
+    }
 }
 
 fn login(url: Option<&str>) -> Result<()> {

@@ -55,6 +55,7 @@ enum Act {
     DelKey(String),
     ClearLog,
     Local,
+    Trust(Id, String, u16),
     Sftp(Id, sftp::Op),
     Claude(mcp::Req),
     Logout,
@@ -385,6 +386,13 @@ impl App {
                 let v = self.vault.clone();
                 self.email = None;
                 self.job(move || Ok(Done::Vault(vault::go_local(&v)?, Some((tr("Vault giờ chỉ lưu trên máy này", "Vault now lives on this device only"), String::new())))));
+            }
+            Act::Trust(id, host, port) => {
+                if let Err(e) = ssh::trust(&host, port) {
+                    return self.toast(format!("{e:#}"), true);
+                }
+                self.log(false, tr("Đã tin khoá mới của máy chủ", "Trusted the new host key"), &host);
+                self.tabs.iter().filter(|s| s.key() == id).for_each(Session::retry);
             }
             Act::ClearLog => {
                 log::clear();
@@ -1186,6 +1194,7 @@ impl App {
             State::Ready => return,
             State::Connecting => format!("{} {}…", tr("Đang kết nối", "Connecting to"), s.name),
             State::Lost(e, w) => format!("{} ({e}) · {} {w}s", tr("Mất kết nối", "Connection lost"), tr("nối lại sau", "retrying in")),
+            State::Failed(e) if ssh::key_changed(e) => tr("Khoá máy chủ đã đổi, đã chặn kết nối", "Host key changed, connection blocked").into(),
             State::Failed(e) => format!("{}: {e}", tr("Không kết nối được", "Could not connect")),
             State::Closed => tr("Phiên đã kết thúc", "Session ended").into(),
         };
@@ -1204,6 +1213,15 @@ impl App {
         p.galley(pos2(br.left() + 34.0, br.center().y - g.size().y / 2.0), g, pal().text);
         if btns > 0.0 {
             let mut c = ui.new_child(UiBuilder::new().max_rect(br.shrink(4.0)).layout(Layout::right_to_left(Align::Center)));
+            if let State::Failed(e) = &state && ssh::key_changed(e) {
+                if button_w(&mut c, tr("Xem", "Review"), Kind::Primary, 100.0).clicked() {
+                    let s = &self.tabs[i];
+                    let print = e.split_once('(').map_or("", |x| x.1).trim_end_matches(')');
+                    let body = format!("{} {}\n{print}\n\n{}", s.name, tr("đưa ra khoá khác lần trước:", "presented a different key:"), tr("Vừa cài lại máy chủ thì đây là chuyện bình thường. Nếu không, có thể là máy chủ giả để lấy mật khẩu.", "This is normal if you just reinstalled the host. Otherwise it may be an impostor trying to get your password."));
+                    self.confirm = Some(Confirm::new(tr("Tin khoá mới?", "Trust the new key?"), body, tr("Tin khoá mới", "Trust new key"), Act::Trust(s.key(), s.at.0.clone(), s.at.1)));
+                }
+                return;
+            }
             if button_w(&mut c, if matches!(state, State::Lost(..)) { tr("Nối lại", "Reconnect") } else { tr("Thử lại", "Retry") }, Kind::Primary, 100.0).clicked() {
                 self.tabs[i].retry();
             }

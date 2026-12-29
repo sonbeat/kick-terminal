@@ -127,7 +127,7 @@ Vault được mã hoá ngay trên máy (AES-256-GCM) bằng khoá server cấp 
 
 ## Giới hạn hiện tại
 
-- App chấp nhận mọi SSH host key mà không cảnh báo. Trên mạng lạ, máy chủ giả có thể lấy được mật khẩu: nên đăng nhập bằng key.
+- Windows, Linux và lệnh `kick`: lần đầu vào một máy chủ, app tự nhớ khoá của nó; lần sau khoá khác đi thì chặn và hỏi bạn. Bản Mac + iPhone vẫn chấp nhận mọi khoá, nên trên mạng lạ hãy đăng nhập bằng key.
 - SFTP, Nhật ký, chế độ chỉ trên máy này và MCP của bản Mac + iPhone vừa viết, chưa chạy thử trên máy thật.
 
 ## Phát triển
@@ -198,4 +198,4 @@ Choose your Team for both targets (`Kick_macOS`, `Kick_iOS`) and press Run. With
 
 **Claude (MCP), Windows, Linux, Mac:** Settings → Claude, turn on the switch, then run the command shown there (Claude Code) or paste the JSON into `claude_desktop_config.json` (Claude Desktop). The app must be open. Claude never receives passwords or private keys from the app. Commands that look destructive wait for your click: a seat belt, not a fence.
 
-**Limits:** the app accepts any SSH host key without warning, so prefer key login on untrusted networks. SFTP, history, device-only mode and MCP on Mac + iPhone were just written and have not been run on a real device yet.
+**Limits:** on Windows, Linux and in the `kick` command, the app remembers a host's key on first connect, then blocks and asks if it changes. The Mac + iPhone app still accepts any host key, so prefer key login on untrusted networks. SFTP, history, device-only mode and MCP on Mac + iPhone were just written and have not been run on a real device yet.

@@ -1,21 +1,79 @@
 use crate::vault::{Host, Key};
 use anyhow::{Result, bail};
-use russh::keys::{PrivateKeyWithHashAlg, PublicKeyOrCertificate, decode_secret_key};
+use russh::keys::known_hosts::{known_host_keys_path, learn_known_hosts_path};
+use russh::keys::{HashAlg, PrivateKeyWithHashAlg, PublicKey, PublicKeyOrCertificate, decode_secret_key};
 use russh::{ChannelMsg, client};
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
 use tokio::sync::mpsc;
 
 pub const TMUX: &str = "command -v tmux >/dev/null || for p in apt-get dnf yum apk; do command -v $p >/dev/null && { $p install -y tmux || sudo -n $p install -y tmux; } >/dev/null 2>&1 && break; done; \
 command -v tmux >/dev/null && exec tmux -u new -A -s kick \\; set -g mouse on \\; set -g history-limit 50000 \\; set -sg escape-time 10; exec $SHELL -l";
 
-pub struct Trust;
+type At = (String, u16);
 
-// ponytail: tin mọi host key như Termius mặc định; cần chặt thì lưu fingerprint vào Host
+pub struct Trust(At);
+
+// khoá lạ vừa bị chặn, chờ user duyệt
+static REFUSED: LazyLock<Mutex<HashMap<At, PublicKey>>> = LazyLock::new(Default::default);
+
+fn known() -> PathBuf {
+    crate::vault::dir().join("known_hosts")
+}
+
+fn at(host: &str, port: u16) -> At {
+    (host.to_lowercase(), port)
+}
+
+// lần đầu thì nhớ, sau đó phải đúng khoá cũ
+fn check(file: &Path, (host, port): &At, key: &PublicKey) -> Result<bool, russh::keys::Error> {
+    let old = known_host_keys_path(host, *port, file)?;
+    if old.is_empty() {
+        learn_known_hosts_path(host, *port, key, file)?;
+        return Ok(true);
+    }
+    Ok(old.iter().any(|(_, k)| k.key_data() == key.key_data()))
+}
+
+fn replace(file: &Path, (host, port): &At, key: &PublicKey) -> Result<()> {
+    let tag = if *port == 22 { host.clone() } else { format!("[{host}]:{port}") };
+    let old = std::fs::read_to_string(file).unwrap_or_default();
+    let keep: String = old.lines().filter(|l| l.split(' ').next() != Some(&tag)).map(|l| format!("{l}\n")).collect();
+    std::fs::write(file, keep)?;
+    Ok(learn_known_hosts_path(host, *port, key, file)?)
+}
+
+/// Tin khoá mới của máy chủ (khoá vừa bị chặn)
+pub fn trust(host: &str, port: u16) -> Result<()> {
+    let at = at(host, port);
+    match REFUSED.lock().unwrap().remove(&at) {
+        Some(k) => replace(&known(), &at, &k),
+        None => Ok(()),
+    }
+}
+
+pub fn key_changed(e: &str) -> bool {
+    e.starts_with(changed())
+}
+
+fn changed() -> &'static str {
+    crate::tr("Khoá máy chủ đã đổi", "Host key changed")
+}
+
 impl client::Handler for Trust {
     type Error = russh::Error;
-    async fn check_server_key(&mut self, _: &PublicKeyOrCertificate) -> Result<bool, Self::Error> {
-        Ok(true)
+    async fn check_server_key(&mut self, key: &PublicKeyOrCertificate) -> Result<bool, Self::Error> {
+        let key = match key {
+            PublicKeyOrCertificate::PublicKey { key, .. } => key.clone(),
+            PublicKeyOrCertificate::Certificate(c) => PublicKey::from(c.public_key().clone()),
+        };
+        let ok = check(&known(), &self.0, &key)?;
+        if !ok {
+            REFUSED.lock().unwrap().insert(self.0.clone(), key);
+        }
+        Ok(ok)
     }
 }
 
@@ -27,11 +85,19 @@ pub async fn connect(h: &Host, key: Option<&Key>) -> Result<client::Handle<Trust
         nodelay: true,
         ..Default::default()
     };
-    let mut s = tokio::time::timeout(
+    let at = at(&h.host, h.port);
+    let mut s = match tokio::time::timeout(
         Duration::from_secs(15),
-        client::connect(Arc::new(cfg), (h.host.as_str(), h.port), Trust),
+        client::connect(Arc::new(cfg), (h.host.as_str(), h.port), Trust(at.clone())),
     )
-    .await??;
+    .await?
+    {
+        Err(russh::Error::UnknownKey) => {
+            let print = REFUSED.lock().unwrap().get(&at).map(|k| k.fingerprint(HashAlg::Sha256).to_string());
+            bail!("{} ({})", changed(), print.unwrap_or_default())
+        }
+        r => r?,
+    };
     let ok = match key {
         Some(k) => {
             let pk = decode_secret_key(&k.private_key, None)?;
@@ -92,7 +158,7 @@ pub async fn run(h: &Host, key: Option<&Key>) -> Result<()> {
     loop {
         match session(h, key, &mut input, &mut connected).await {
             Ok(()) => return Ok(()),
-            Err(e) if !connected => return Err(e),
+            Err(e) if !connected || key_changed(&e.to_string()) => return Err(e),
             Err(e) => {
                 let msg = if crate::is_en() { format!("connection lost: {e}. Retrying in {wait}s (Ctrl+C to quit)") } else { format!("mất kết nối: {e}. Nối lại sau {wait}s (Ctrl+C để thoát)") };
                 term::write(format!("\r\n\x1b[33m[kick] {msg}\x1b[0m\r\n").as_bytes());
@@ -241,5 +307,30 @@ mod term {
                 break;
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn host_key() {
+        let new = || PublicKey::from_openssh(&crate::vault::keygen("t").unwrap().public_key).unwrap();
+        let (a, b) = (new(), new());
+        let f = std::env::temp_dir().join(format!("kick-known-{}", std::process::id()));
+        std::fs::remove_file(&f).ok();
+        let (x, y) = (at("Web.example.com", 22), at("web.example.com", 2222));
+        assert!(check(&f, &x, &a).unwrap());
+        assert!(check(&f, &x, &a).unwrap());
+        assert!(!check(&f, &x, &b).unwrap());
+        assert!(check(&f, &y, &b).unwrap());
+        // khác loại khoá cũng phải chặn
+        let ec = PublicKey::from_openssh("ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBEmKSENjQEezOmxkZMy7opKgwFB9nkt5YRrYMjNuG5N87uRgg6CLrbo5wAdT/y6v0mKV0U2w0WZ2YB/++Tpockg=").unwrap();
+        assert!(!check(&f, &x, &ec).unwrap());
+        replace(&f, &x, &b).unwrap();
+        assert!(check(&f, &x, &b).unwrap() && !check(&f, &x, &a).unwrap());
+        assert!(check(&f, &y, &b).unwrap() && !check(&f, &y, &a).unwrap());
+        std::fs::remove_file(f).ok();
     }
 }
