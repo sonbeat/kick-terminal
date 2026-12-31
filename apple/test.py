@@ -1,0 +1,90 @@
+# Chạy trên máy build (CI): python apple/test.py <KICK Terminal.app>
+import base64, getpass, hashlib, json, os, pathlib, shutil, subprocess, sys, time
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
+exe = sys.argv[1] + "/Contents/MacOS/KICK Terminal"
+data = pathlib.Path.home() / "Library/Application Support/KICK"
+if not os.environ.get("CI"):
+    sys.exit("Ghi đè vault của máy, chỉ chạy trên CI")
+tmp = pathlib.Path("mactest").absolute()
+shutil.rmtree(tmp, ignore_errors=True)
+tmp.mkdir()
+data.mkdir(parents=True, exist_ok=True)
+
+for k in ("host", "user"):
+    subprocess.run(["ssh-keygen", "-qt", "ed25519", "-N", "", "-f", tmp / k], check=True)
+(tmp / "cfg").write_text(f"""Port 2222
+ListenAddress 127.0.0.1
+HostKey {tmp}/host
+AuthorizedKeysFile {tmp}/user.pub
+StrictModes no
+PidFile none
+Subsystem sftp internal-sftp
+""")
+sshd = subprocess.Popen(["/usr/sbin/sshd", "-D", "-e", "-f", tmp / "cfg"], stderr=open(tmp / "sshd.log", "w"))
+
+host = {"name": "ci", "host": "127.0.0.1", "port": 2222, "user": getpass.getuser(), "password": "", "key": "k", "tmux": False}
+key = {"name": "k", "privateKey": (tmp / "user").read_text(), "publicKey": (tmp / "user.pub").read_text().strip()}
+vault = json.dumps({"hosts": [host], "keys": [key], "openrouterKey": "", "model": ""}).encode()
+lkey, salt, nonce = base64.b64encode(os.urandom(32)).decode(), os.urandom(16), os.urandom(12)
+box = nonce + AESGCM(hashlib.pbkdf2_hmac("sha256", lkey.encode(), salt, 1000)).encrypt(nonce, vault, None)
+b64 = lambda b: base64.b64encode(b).decode()
+(data / "local.kick").write_text(json.dumps({"v": 1, "salt": b64(salt), "iter": 1000, "data": b64(box)}))
+(data / "mcp").touch()
+subprocess.run(["security", "add-generic-password", "-U", "-A", "-s", "kick-terminal", "-a", "lkey", "-w", lkey], check=True)
+
+subprocess.run(["open", "--stdout", tmp / "app.log", "--stderr", tmp / "app.log", sys.argv[1]], check=True)
+time.sleep(8)
+mcp = subprocess.Popen([exe, "mcp"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, bufsize=1)
+n = 0
+
+
+def rpc(method, params):
+    global n
+    n += 1
+    mcp.stdin.write(json.dumps({"jsonrpc": "2.0", "id": n, "method": method, "params": params}) + "\n")
+    r = json.loads(mcp.stdout.readline())
+    assert r["id"] == n and "result" in r, r
+    return r["result"]
+
+
+def call(name, **args):
+    r = rpc("tools/call", {"name": name, "arguments": args})
+    print(f"--- {name}\n{r['content'][0]['text']}", flush=True)
+    assert not r["isError"], name
+    return r["content"][0]["text"]
+
+
+def shot(name):
+    subprocess.run(["screencapture", "-x", f"{name}.png"])
+
+
+try:
+    assert rpc("initialize", {"protocolVersion": "2025-11-25", "capabilities": {}, "clientInfo": {"name": "ci", "version": "1"}})["serverInfo"]["name"] == "kick-terminal"
+    assert len(rpc("tools/list", {})["tools"]) == 8
+    assert '"ci"' in call("list_hosts")
+    shot("home")
+    out = call("run_command", host="ci", command="echo xin-chao; exit 3")
+    assert "xin-chao" in out and "exit code 3" in out
+    call("open_terminal", host="ci")
+    time.sleep(5)
+    call("send_text", host="ci", text="echo so-$((40+2))")
+    time.sleep(2)
+    assert "so-42" in call("read_screen", host="ci")
+    shot("terminal")
+    blob = os.urandom(300_000)
+    (tmp / "gửi.bin").write_bytes(blob)
+    for d in ("server", "may"):
+        (tmp / d).mkdir()
+    call("upload", host="ci", local_path=str(tmp / "gửi.bin"), remote_dir=str(tmp / "server"))
+    assert "gửi.bin" in call("list_files", host="ci", path=str(tmp / "server"))
+    call("download", host="ci", remote_path=str(tmp / "server/gửi.bin"), local_dir=str(tmp / "may"))
+    assert (tmp / "may/gửi.bin").read_bytes() == blob
+    print("OK")
+finally:
+    shot("cuoi")
+    mcp.kill()
+    subprocess.run(["pkill", "-x", "KICK Terminal"])
+    sshd.kill()
+    for f in ("app.log", "sshd.log"):
+        print(f"=== {f}\n{(tmp / f).read_text(errors='replace')[-3000:] if (tmp / f).exists() else ''}")
