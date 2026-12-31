@@ -51,8 +51,8 @@ jobs:
           APP="dmg/KICK Terminal.app"; DMG=KICK-Terminal.dmg
           mkdir dmg && cp -R "build/Build/Products/Release/KICK Terminal.app" dmg/ && ln -s /Applications dmg/Applications
           lipo -archs "$APP/Contents/MacOS/KICK Terminal"
-          [ -z "$SIGN_ID" ] || codesign --force --options runtime --timestamp -s "$SIGN_ID" "$APP"
-          codesign --verify --strict -v "$APP"
+          [ -z "$SIGN_ID" ] || codesign --force --options runtime --timestamp -s "$SIGN_ID" "$APP"/Contents/Frameworks/* "$APP"
+          codesign --verify --deep --strict -v "$APP"
           hdiutil create -volname "KICK Terminal" -srcfolder dmg -ov -format UDZO $DMG
           [ -n "$SIGN_ID" ] || exit 0
           codesign --timestamp -s "$SIGN_ID" $DMG
