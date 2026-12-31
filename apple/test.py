@@ -1,5 +1,5 @@
 # Chạy trên máy build (CI): python apple/test.py <KICK Terminal.app>
-import base64, getpass, hashlib, json, os, pathlib, shutil, subprocess, sys, time
+import base64, getpass, hashlib, json, os, pathlib, shutil, signal, subprocess, sys, time
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 exe = sys.argv[1] + "/Contents/MacOS/KICK Terminal"
@@ -43,6 +43,7 @@ def rpc(method, params):
     global n
     n += 1
     mcp.stdin.write(json.dumps({"jsonrpc": "2.0", "id": n, "method": method, "params": params}) + "\n")
+    print(f">>> {method} {params.get('name', '')}", flush=True)
     r = json.loads(mcp.stdout.readline())
     assert r["id"] == n and "result" in r, r
     return r["result"]
@@ -59,6 +60,8 @@ def shot(name):
     subprocess.run(["screencapture", "-x", f"{name}.png"])
 
 
+signal.alarm(90)
+signal.signal(signal.SIGALRM, lambda *_: sys.exit("Treo quá 90 giây"))
 try:
     assert rpc("initialize", {"protocolVersion": "2025-11-25", "capabilities": {}, "clientInfo": {"name": "ci", "version": "1"}})["serverInfo"]["name"] == "kick-terminal"
     assert len(rpc("tools/list", {})["tools"]) == 8
@@ -88,9 +91,11 @@ try:
     assert r["isError"] and "SHA256:" in r["content"][0]["text"]
     print("OK")
 finally:
+    signal.alarm(0)
     shot("cuoi")
+    subprocess.run(["sample", "KICK Terminal", "1", "-mayDie", "-file", tmp / "sample.log"], stdout=subprocess.DEVNULL)
     mcp.kill()
     subprocess.run(["pkill", "-x", "KICK Terminal"])
     sshd.kill()
-    for f in ("app.log", "sshd.log"):
-        print(f"=== {f}\n{(tmp / f).read_text(errors='replace')[-3000:] if (tmp / f).exists() else ''}")
+    for f in ("app.log", "sshd.log", "sample.log"):
+        print(f"=== {f}\n{(tmp / f).read_text(errors='replace')[:4000] if (tmp / f).exists() else ''}")

@@ -61,7 +61,8 @@ jobs:
           rm "$RUNNER_TEMP/k.p8"
           xcrun stapler staple $DMG
           spctl --assess --type open --context context:primary-signature -v $DMG
-      - run: |
+      - timeout-minutes: 4
+        run: |
           python3 -m venv venv && venv/bin/pip install -q cryptography
           venv/bin/python apple/test.py "dmg/KICK Terminal.app"
       - uses: actions/upload-artifact@v4

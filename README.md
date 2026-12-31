@@ -20,7 +20,14 @@ File chưa có chữ ký số nên Windows có thể hiện "Windows protected y
 - Cập nhật: tải bản mới, cài đè lên.
 - Gỡ: Settings → Apps → KICK Terminal.
 
-Linux, Mac và iPhone chưa có bản tải sẵn, phải build từ mã nguồn như dưới đây.
+### Mac (macOS 15 trở lên, chip Apple và Intel)
+
+**[Tải KICK-Terminal.dmg](https://github.com/sonbeat/kick-terminal/releases/latest/download/KICK-Terminal.dmg)**, mở ra rồi kéo KICK Terminal vào Applications.
+
+- Cập nhật: tải bản mới, kéo đè lên bản cũ.
+- Gỡ: kéo KICK Terminal trong Applications vào Thùng rác.
+
+Linux và iPhone chưa có bản tải sẵn, phải build từ mã nguồn như dưới đây.
 
 ### Windows, tự build
 
@@ -43,7 +50,7 @@ cargo install --locked --git https://github.com/sonbeat/kick-terminal kick-termi
 kick-terminal
 ```
 
-### Mac + iPhone
+### iPhone (và Mac, tự build)
 
 Cần Xcode (App Store) và [Homebrew](https://brew.sh). App cần macOS 15 hoặc iOS 17 trở lên.
 
@@ -53,7 +60,7 @@ git clone https://github.com/sonbeat/kick-terminal
 cd kick-terminal/apple && xcodegen && open Kick.xcodeproj
 ```
 
-Trong Xcode: chọn Team (Signing & Capabilities) cho cả hai target `Kick_macOS` và `Kick_iOS`, chọn máy, bấm **Run**. Tài khoản Apple miễn phí: app trên iPhone hết hạn sau 7 ngày, phải cài lại từ Xcode.
+Trong Xcode: chọn Team (Signing & Capabilities) cho cả hai target `Kick_macOS` và `Kick_iOS`, chọn máy, bấm **Run**. Xcode hỏi về plugin của SwiftTerm thì chọn **Trust & Enable**. Tài khoản Apple miễn phí: app trên iPhone hết hạn sau 7 ngày, phải cài lại từ Xcode.
 
 ### Lệnh `kick` (tuỳ chọn)
 
@@ -127,8 +134,9 @@ Vault được mã hoá ngay trên máy (AES-256-GCM) bằng khoá server cấp 
 
 ## Giới hạn hiện tại
 
-- Windows, Linux và lệnh `kick`: lần đầu vào một máy chủ, app tự nhớ khoá của nó; lần sau khoá khác đi thì chặn và hỏi bạn. Bản Mac + iPhone vẫn chấp nhận mọi khoá, nên trên mạng lạ hãy đăng nhập bằng key.
-- SFTP, Nhật ký, chế độ chỉ trên máy này và MCP của bản Mac + iPhone vừa viết, chưa chạy thử trên máy thật.
+- Lần đầu vào một máy chủ, app tự nhớ khoá của nó mà không hỏi; lần sau khoá khác đi thì chặn và hỏi bạn.
+- Bản Mac + iPhone chỉ đăng nhập bằng mật khẩu hoặc khoá ed25519, chưa nhận khoá RSA.
+- Bản iPhone chưa chạy thử trên máy thật.
 
 ## Phát triển
 
@@ -163,7 +171,9 @@ SSH client for Windows, Linux, Mac and iPhone: password or key login, tabs, sess
 
 **Windows 10, 11:** [download KICK-Terminal-Setup.exe](https://github.com/sonbeat/kick-terminal/releases/latest/download/KICK-Terminal-Setup.exe) and open it; no admin rights needed. The file is not code-signed, so Windows may show "Windows protected your PC": click **More info → Run anyway**. To update, install the new version over the old one.
 
-Linux, Mac and iPhone have no ready-made download yet; build from source as below.
+**Mac (macOS 15+, Apple silicon and Intel):** [download KICK-Terminal.dmg](https://github.com/sonbeat/kick-terminal/releases/latest/download/KICK-Terminal.dmg), open it and drag KICK Terminal into Applications. To update, drag the new version over the old one.
+
+Linux and iPhone have no ready-made download yet; build from source as below.
 
 **Windows, from source:** install [Visual Studio Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/) with **Desktop development with C++**, then Rust from [rustup.rs](https://rustup.rs), open a new PowerShell window and run:
 
@@ -180,7 +190,7 @@ sudo apt install build-essential pkg-config libxkbcommon-dev libwayland-dev libd
 cargo install --locked --git https://github.com/sonbeat/kick-terminal kick-terminal
 ```
 
-**Mac + iPhone** (Xcode, macOS 15+ / iOS 17+):
+**iPhone, or Mac from source** (Xcode, macOS 15+ / iOS 17+):
 
 ```bash
 brew install xcodegen
@@ -188,7 +198,7 @@ git clone https://github.com/sonbeat/kick-terminal
 cd kick-terminal/apple && xcodegen && open Kick.xcodeproj
 ```
 
-Choose your Team for both targets (`Kick_macOS`, `Kick_iOS`) and press Run. With a free Apple account the iPhone app must be re-installed after 7 days.
+Choose your Team for both targets (`Kick_macOS`, `Kick_iOS`) and press Run; if Xcode asks about the SwiftTerm plugin, choose **Trust & Enable**. With a free Apple account the iPhone app must be re-installed after 7 days.
 
 **Optional CLI:** `cargo install --locked --git https://github.com/sonbeat/kick-terminal kick`
 
@@ -198,4 +208,4 @@ Choose your Team for both targets (`Kick_macOS`, `Kick_iOS`) and press Run. With
 
 **Claude (MCP), Windows, Linux, Mac:** Settings → Claude, turn on the switch, then run the command shown there (Claude Code) or paste the JSON into `claude_desktop_config.json` (Claude Desktop). The app must be open. Claude never receives passwords or private keys from the app. Commands that look destructive wait for your click: a seat belt, not a fence.
 
-**Limits:** on Windows, Linux and in the `kick` command, the app remembers a host's key on first connect, then blocks and asks if it changes. The Mac + iPhone app still accepts any host key, so prefer key login on untrusted networks. SFTP, history, device-only mode and MCP on Mac + iPhone were just written and have not been run on a real device yet.
+**Limits:** the app remembers a host's key on first connect without asking, then blocks and asks if it changes. The Mac + iPhone app signs in with a password or an ed25519 key only, no RSA keys yet. The iPhone app has not been run on a real device yet.
