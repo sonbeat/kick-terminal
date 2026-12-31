@@ -363,6 +363,15 @@ final class Store: ObservableObject {
         sessions[s.name] = x
     }
 
+    func trust(_ s: Server) {
+        do { try HostCheck.trust(s) } catch {
+            self.error = error.localizedDescription
+            return
+        }
+        History.shared.add(false, tr("Đã tin khoá mới của máy chủ", "Trusted the new host key"), s.name)
+        open(s)
+    }
+
     func close(_ name: String) {
         sessions[name]?.close()
         sessions[name] = nil

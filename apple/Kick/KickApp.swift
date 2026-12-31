@@ -1,6 +1,9 @@
 import SwiftUI
 import SwiftTerm
 
+// SwiftTerm cũng có Color
+typealias Color = SwiftUI.Color
+
 #if os(iOS)
 typealias NativeColor = UIColor
 #else
@@ -322,15 +325,24 @@ struct TerminalScreen: View {
     @ObservedObject var session: Session
     @EnvironmentObject var store: Store
     let files: () -> Void
+    @State private var review = false
 
     var body: some View {
         TermView(session: session)
         .background(Theme.bg)
+        .confirmationDialog(tr("Tin khoá mới?", "Trust the new key?"), isPresented: $review, titleVisibility: .visible) {
+            Button(tr("Tin khoá mới", "Trust new key"), role: .destructive) { store.trust(session.server) }
+        } message: {
+            Text(tr("\(session.server.name) đưa ra khoá khác lần trước:", "\(session.server.name) presented a different key:") + "\n\(session.blocked ?? "")\n\n"
+                + tr("Vừa cài lại máy chủ thì đây là chuyện bình thường. Nếu không, có thể là máy chủ giả để lấy mật khẩu.", "This is normal if you just reinstalled the host. Otherwise it may be an impostor trying to get your password."))
+        }
         .overlay(alignment: .top) {
             if session.ended || !session.status.isEmpty {
                 HStack(spacing: 10) {
                     Text(session.ended ? tr("Phiên đã kết thúc", "Session ended") : session.status).font(.caption).lineLimit(2)
-                    if session.ended || session.failed {
+                    if session.blocked != nil {
+                        Button(tr("Xem", "Review")) { review = true }.font(.caption.weight(.semibold))
+                    } else if session.ended || session.failed {
                         Button(tr("Nối lại", "Reconnect")) { store.open(session.server) }.font(.caption.weight(.semibold))
                     }
                 }

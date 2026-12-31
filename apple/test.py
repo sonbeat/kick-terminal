@@ -80,6 +80,12 @@ try:
     assert "gửi.bin" in call("list_files", host="ci", path=str(tmp / "server"))
     call("download", host="ci", remote_path=str(tmp / "server/gửi.bin"), local_dir=str(tmp / "may"))
     assert (tmp / "may/gửi.bin").read_bytes() == blob
+    known = data / "known_hosts"
+    assert known.read_text().startswith("[127.0.0.1]:2222 ssh-ed25519 "), known.read_text()
+    known.write_text("[127.0.0.1]:2222 " + (tmp / "user.pub").read_text())
+    r = rpc("tools/call", {"name": "run_command", "arguments": {"host": "ci", "command": "id"}})
+    print(r["content"][0]["text"])
+    assert r["isError"] and "SHA256:" in r["content"][0]["text"]
     print("OK")
 finally:
     shot("cuoi")

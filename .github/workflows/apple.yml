@@ -25,10 +25,42 @@ jobs:
           xcodebuild -skipPackagePluginValidation -project apple/Kick.xcodeproj -scheme Kick_macOS -configuration Release -destination 'generic/platform=macOS' -derivedDataPath build ONLY_ACTIVE_ARCH=NO CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual build > log 2>&1 || { grep -iE 'error|failed' -A4 log | tail -150; tail -20 log; exit 1; }
           grep -E 'warning: ' log | grep apple/Kick/ | sort -u || true
           cat apple/Kick.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
-      - run: |
+      - name: keychain
+        env:
+          CSC_LINK: ${{ secrets.CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+        run: |
+          [ -n "$CSC_LINK" ] || { echo "::warning::Chưa có khoá ký, bản Mac chỉ ký tạm"; exit 0; }
+          KC="$RUNNER_TEMP/sign.keychain-db"
+          KP=$(openssl rand -hex 16)
+          security create-keychain -p "$KP" "$KC"
+          security set-keychain-settings -lut 21600 "$KC"
+          security unlock-keychain -p "$KP" "$KC"
+          printf '%s' "$CSC_LINK" | base64 --decode > "$RUNNER_TEMP/c.p12"
+          security import "$RUNNER_TEMP/c.p12" -k "$KC" -P "$CSC_KEY_PASSWORD" -T /usr/bin/codesign -T /usr/bin/security
+          rm "$RUNNER_TEMP/c.p12"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KP" "$KC" > /dev/null
+          security list-keychains -d user -s $(security list-keychains -d user | tr -d '"') "$KC"
+          echo "SIGN_ID=$(security find-identity -v -p codesigning "$KC" | grep -m1 'Developer ID Application' | awk '{print $2}')" >> "$GITHUB_ENV"
+      - name: dmg
+        env:
+          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+        run: |
+          APP="dmg/KICK Terminal.app"; DMG=KICK-Terminal.dmg
           mkdir dmg && cp -R "build/Build/Products/Release/KICK Terminal.app" dmg/ && ln -s /Applications dmg/Applications
-          lipo -archs "dmg/KICK Terminal.app/Contents/MacOS/KICK Terminal"
-          hdiutil create -volname "KICK Terminal" -srcfolder dmg -ov -format UDZO KICK-Terminal.dmg
+          lipo -archs "$APP/Contents/MacOS/KICK Terminal"
+          [ -z "$SIGN_ID" ] || codesign --force --options runtime --timestamp -s "$SIGN_ID" "$APP"
+          codesign --verify --strict -v "$APP"
+          hdiutil create -volname "KICK Terminal" -srcfolder dmg -ov -format UDZO $DMG
+          [ -n "$SIGN_ID" ] || exit 0
+          codesign --timestamp -s "$SIGN_ID" $DMG
+          printf '%s' "$APPLE_API_KEY_P8" > "$RUNNER_TEMP/k.p8"
+          xcrun notarytool submit $DMG --key "$RUNNER_TEMP/k.p8" --key-id "$APPLE_API_KEY_ID" --issuer "$APPLE_API_ISSUER" --wait
+          rm "$RUNNER_TEMP/k.p8"
+          xcrun stapler staple $DMG
+          spctl --assess --type open --context context:primary-signature -v $DMG
       - run: |
           python3 -m venv venv && venv/bin/pip install -q cryptography
           venv/bin/python apple/test.py "dmg/KICK Terminal.app"
