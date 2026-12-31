@@ -20,7 +20,14 @@ File chưa có chữ ký số nên Windows có thể hiện "Windows protected y
 - Cập nhật: tải bản mới, cài đè lên.
 - Gỡ: Settings → Apps → KICK Terminal.
 
-Linux, Mac và iPhone chưa có bản tải sẵn, phải build từ mã nguồn như dưới đây.
+### Mac (macOS 15 trở lên, chip Apple và Intel)
+
+**[Tải KICK-Terminal.dmg](https://github.com/sonbeat/kick-terminal/releases/latest/download/KICK-Terminal.dmg)**, mở ra rồi kéo KICK Terminal vào Applications.
+
+- Cập nhật: tải bản mới, kéo đè lên bản cũ.
+- Gỡ: kéo KICK Terminal trong Applications vào Thùng rác.
+
+Linux và iPhone chưa có bản tải sẵn, phải build từ mã nguồn như dưới đây.
 
 ### Windows, tự build
 
@@ -164,7 +171,9 @@ SSH client for Windows, Linux, Mac and iPhone: password or key login, tabs, sess
 
 **Windows 10, 11:** [download KICK-Terminal-Setup.exe](https://github.com/sonbeat/kick-terminal/releases/latest/download/KICK-Terminal-Setup.exe) and open it; no admin rights needed. The file is not code-signed, so Windows may show "Windows protected your PC": click **More info → Run anyway**. To update, install the new version over the old one.
 
-Linux, Mac and iPhone have no ready-made download yet; build from source as below.
+**Mac (macOS 15+, Apple silicon and Intel):** [download KICK-Terminal.dmg](https://github.com/sonbeat/kick-terminal/releases/latest/download/KICK-Terminal.dmg), open it and drag KICK Terminal into Applications. To update, drag the new version over the old one.
+
+Linux and iPhone have no ready-made download yet; build from source as below.
 
 **Windows, from source:** install [Visual Studio Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/) with **Desktop development with C++**, then Rust from [rustup.rs](https://rustup.rs), open a new PowerShell window and run:
 
