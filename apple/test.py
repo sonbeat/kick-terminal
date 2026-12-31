@@ -31,7 +31,16 @@ box = nonce + AESGCM(hashlib.pbkdf2_hmac("sha256", lkey.encode(), salt, 1000)).e
 b64 = lambda b: base64.b64encode(b).decode()
 (data / "local.kick").write_text(json.dumps({"v": 1, "salt": b64(salt), "iter": 1000, "data": b64(box)}))
 (data / "mcp").touch()
-subprocess.run(["security", "add-generic-password", "-U", "-A", "-s", "kick-terminal", "-a", "lkey", "-w", lkey], check=True)
+# Keychain riêng, cho sẵn app quyền đọc để khỏi hiện hộp hỏi mật khẩu
+sign = subprocess.run(["codesign", "-dvvv", "-a", os.uname().machine, sys.argv[1]], capture_output=True, text=True).stderr
+info = dict(x.split("=", 1) for x in sign.splitlines() if "=" in x)
+team = info.get("TeamIdentifier", "not set")
+who = "cdhash:" + info["CDHash"] if team == "not set" else "teamid:" + team
+kc = str(tmp / "t.keychain-db")
+for c in (["create-keychain", "-p", "x", kc], ["list-keychains", "-d", "user", "-s", kc], ["default-keychain", "-s", kc], ["unlock-keychain", "-p", "x", kc],
+          ["add-generic-password", "-A", "-s", "kick-terminal", "-a", "lkey", "-w", lkey, kc],
+          ["set-generic-password-partition-list", "-S", "apple-tool:,apple:," + who, "-s", "kick-terminal", "-a", "lkey", "-k", "x", kc]):
+    subprocess.run(["security", *c], check=True, stdout=subprocess.DEVNULL)
 
 subprocess.run(["open", "--stdout", tmp / "app.log", "--stderr", tmp / "app.log", sys.argv[1]], check=True)
 time.sleep(8)
@@ -93,7 +102,7 @@ try:
 finally:
     signal.alarm(0)
     shot("cuoi")
-    subprocess.run(["sample", "KICK Terminal", "1", "-mayDie", "-file", tmp / "sample.log"], stdout=subprocess.DEVNULL)
+    subprocess.run(["sh", "-c", f"sample $(pgrep -o -x 'KICK Terminal') 1 -mayDie -file {tmp}/sample.log"], stdout=subprocess.DEVNULL)
     mcp.kill()
     subprocess.run(["pkill", "-x", "KICK Terminal"])
     sshd.kill()

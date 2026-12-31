@@ -1,6 +1,7 @@
 name: Kick
 options:
   bundleIdPrefix: vn.kick
+  postGenCommand: d=Kick.xcodeproj/project.xcworkspace/xcshareddata/swiftpm; mkdir -p $d && cp Package.resolved $d/
   deploymentTarget:
     iOS: "17.0"
     macOS: "15.0"
@@ -13,7 +14,7 @@ packages:
     exactVersion: 1.21.0
   NIOSSH:
     url: https://github.com/Wellz26/swift-nio-ssh.git
-    minorVersion: 0.3.4
+    exactVersion: 0.3.8
   NIO:
     url: https://github.com/apple/swift-nio.git
     from: 2.81.0
