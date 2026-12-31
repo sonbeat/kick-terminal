@@ -1,0 +1,35 @@
+name: apple
+on:
+  push:
+    paths: [apple/**, .github/workflows/apple.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  ios:
+    runs-on: macos-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - run: brew install -q xcodegen && cd apple && xcodegen
+      - run: |
+          set -o pipefail
+          xcodebuild -project apple/Kick.xcodeproj -scheme Kick_iOS -configuration Debug -destination 'generic/platform=iOS Simulator' ARCHS=arm64 CODE_SIGNING_ALLOWED=NO build | grep -E 'error:|warning: .*Kick/|BUILD' || exit 1
+  mac:
+    runs-on: macos-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - run: brew install -q xcodegen && cd apple && xcodegen
+      - run: |
+          set -o pipefail
+          xcodebuild -version
+          xcodebuild -project apple/Kick.xcodeproj -scheme Kick_macOS -configuration Release -destination 'generic/platform=macOS' -derivedDataPath build ONLY_ACTIVE_ARCH=NO CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual build | grep -E 'error:|warning: .*Kick/|BUILD' || exit 1
+      - run: |
+          mkdir dmg && cp -R "build/Build/Products/Release/KICK Terminal.app" dmg/ && ln -s /Applications dmg/Applications
+          lipo -archs "dmg/KICK Terminal.app/Contents/MacOS/KICK Terminal"
+          hdiutil create -volname "KICK Terminal" -srcfolder dmg -ov -format UDZO KICK-Terminal.dmg
+      - uses: actions/upload-artifact@v4
+        with:
+          name: KICK-Terminal-mac
+          path: KICK-Terminal.dmg

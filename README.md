@@ -13,9 +13,9 @@ App SSH để vào và quản lý máy chủ (VPS) từ Windows, Linux, Mac và 
 
 ### Windows 10, 11
 
-**[Tải KICK-Terminal-Setup.exe](https://github.com/sonbeat/KICK-Terminal/releases/latest/download/KICK-Terminal-Setup.exe)**, mở lên là cài, không cần quyền admin.
+**[Tải KICK-Terminal-Setup.exe](https://github.com/sonbeat/kick-terminal/releases/latest/download/KICK-Terminal-Setup.exe)**, mở lên là cài, không cần quyền admin.
 
-File chưa có chữ ký số nên Windows có thể hiện "Windows protected your PC": bấm **More info → Run anyway**. Mã SHA-256 để đối chiếu nằm ở trang [Releases](https://github.com/sonbeat/KICK-Terminal/releases).
+File chưa có chữ ký số nên Windows có thể hiện "Windows protected your PC": bấm **More info → Run anyway**. Mã SHA-256 để đối chiếu nằm ở trang [Releases](https://github.com/sonbeat/kick-terminal/releases).
 
 - Cập nhật: tải bản mới, cài đè lên.
 - Gỡ: Settings → Apps → KICK Terminal.
@@ -29,7 +29,7 @@ Linux, Mac và iPhone chưa có bản tải sẵn, phải build từ mã nguồn
 3. Chạy:
 
 ```powershell
-cargo install --locked --git https://github.com/sonbeat/KICK-Terminal kick-terminal
+cargo install --locked --git https://github.com/sonbeat/kick-terminal kick-terminal
 ```
 
 App nằm ở `%USERPROFILE%\.cargo\bin\kick-terminal.exe`. Dán `%USERPROFILE%\.cargo\bin` vào thanh địa chỉ của File Explorer, chuột phải `kick-terminal.exe` → **Pin to Start**.
@@ -39,7 +39,7 @@ App nằm ở `%USERPROFILE%\.cargo\bin\kick-terminal.exe`. Dán `%USERPROFILE%\
 ```bash
 sudo apt install build-essential pkg-config libxkbcommon-dev libwayland-dev libdbus-1-dev
 curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh   # rồi mở terminal mới
-cargo install --locked --git https://github.com/sonbeat/KICK-Terminal kick-terminal
+cargo install --locked --git https://github.com/sonbeat/kick-terminal kick-terminal
 kick-terminal
 ```
 
@@ -49,8 +49,8 @@ Cần Xcode (App Store) và [Homebrew](https://brew.sh). App cần macOS 15 ho�
 
 ```bash
 brew install xcodegen
-git clone https://github.com/sonbeat/KICK-Terminal
-cd KICK-Terminal/apple && xcodegen && open Kick.xcodeproj
+git clone https://github.com/sonbeat/kick-terminal
+cd kick-terminal/apple && xcodegen && open Kick.xcodeproj
 ```
 
 Trong Xcode: chọn Team (Signing & Capabilities) cho cả hai target `Kick_macOS` và `Kick_iOS`, chọn máy, bấm **Run**. Tài khoản Apple miễn phí: app trên iPhone hết hạn sau 7 ngày, phải cài lại từ Xcode.
@@ -58,7 +58,7 @@ Trong Xcode: chọn Team (Signing & Capabilities) cho cả hai target `Kick_macO
 ### Lệnh `kick` (tuỳ chọn)
 
 ```bash
-cargo install --locked --git https://github.com/sonbeat/KICK-Terminal kick
+cargo install --locked --git https://github.com/sonbeat/kick-terminal kick
 kick help
 ```
 
@@ -161,14 +161,14 @@ Xem giao diện không cần đăng nhập: `KICK_TEST_DEMO=hosts|keys|panel|key
 
 SSH client for Windows, Linux, Mac and iPhone: password or key login, tabs, sessions that survive disconnects (tmux), an encrypted vault. It also has SFTP (two columns on desktop), a history kept on the device only, and Claude control over MCP (Windows, Linux, Mac). The app has an English interface.
 
-**Windows 10, 11:** [download KICK-Terminal-Setup.exe](https://github.com/sonbeat/KICK-Terminal/releases/latest/download/KICK-Terminal-Setup.exe) and open it; no admin rights needed. The file is not code-signed, so Windows may show "Windows protected your PC": click **More info → Run anyway**. To update, install the new version over the old one.
+**Windows 10, 11:** [download KICK-Terminal-Setup.exe](https://github.com/sonbeat/kick-terminal/releases/latest/download/KICK-Terminal-Setup.exe) and open it; no admin rights needed. The file is not code-signed, so Windows may show "Windows protected your PC": click **More info → Run anyway**. To update, install the new version over the old one.
 
 Linux, Mac and iPhone have no ready-made download yet; build from source as below.
 
 **Windows, from source:** install [Visual Studio Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/) with **Desktop development with C++**, then Rust from [rustup.rs](https://rustup.rs), open a new PowerShell window and run:
 
 ```powershell
-cargo install --locked --git https://github.com/sonbeat/KICK-Terminal kick-terminal
+cargo install --locked --git https://github.com/sonbeat/kick-terminal kick-terminal
 ```
 
 The app is `%USERPROFILE%\.cargo\bin\kick-terminal.exe`; right-click it → **Pin to Start**.
@@ -177,20 +177,20 @@ The app is `%USERPROFILE%\.cargo\bin\kick-terminal.exe`; right-click it → **Pi
 
 ```bash
 sudo apt install build-essential pkg-config libxkbcommon-dev libwayland-dev libdbus-1-dev
-cargo install --locked --git https://github.com/sonbeat/KICK-Terminal kick-terminal
+cargo install --locked --git https://github.com/sonbeat/kick-terminal kick-terminal
 ```
 
 **Mac + iPhone** (Xcode, macOS 15+ / iOS 17+):
 
 ```bash
 brew install xcodegen
-git clone https://github.com/sonbeat/KICK-Terminal
-cd KICK-Terminal/apple && xcodegen && open Kick.xcodeproj
+git clone https://github.com/sonbeat/kick-terminal
+cd kick-terminal/apple && xcodegen && open Kick.xcodeproj
 ```
 
 Choose your Team for both targets (`Kick_macOS`, `Kick_iOS`) and press Run. With a free Apple account the iPhone app must be re-installed after 7 days.
 
-**Optional CLI:** `cargo install --locked --git https://github.com/sonbeat/KICK-Terminal kick`
+**Optional CLI:** `cargo install --locked --git https://github.com/sonbeat/kick-terminal kick`
 
 **Update a source build:** close the app and run the same command with `--force`. **Uninstall:** Settings → Apps, or `cargo uninstall kick-terminal` for a source build. Data stays in `~/.kick` (Mac: `~/Library/Application Support/KICK`); deleting it destroys a device-only vault for good.
 
