@@ -1,6 +1,6 @@
 # KICK Terminal
 
-App SSH để vào và quản lý máy chủ (VPS) từ Windows, Linux, Mac và iPhone. [English below](#english).
+App SSH để vào và quản lý máy chủ (VPS) từ Windows, Linux, Mac và iPhone. Trang tải: [sonbeat.io.vn/kick-terminal](https://sonbeat.io.vn/kick-terminal/). [English below](#english).
 
 - SSH bằng mật khẩu hoặc key, mỗi phiên một tab.
 - Rớt mạng, tắt app, tắt máy: việc trên máy chủ vẫn chạy nhờ tmux, vào lại là thấy tiếp.
