@@ -63,7 +63,7 @@ jobs:
           spctl --assess --type open --context context:primary-signature -v $DMG
       - timeout-minutes: 4
         run: |
-          python3 -m venv venv && venv/bin/pip install -q cryptography
+          python3 -m venv venv && venv/bin/pip install -q cryptography pillow && swiftc .github/tmp/mac.swift -o mouse
           venv/bin/python apple/test.py "dmg/KICK Terminal.app"
       - uses: actions/upload-artifact@v4
         if: always()

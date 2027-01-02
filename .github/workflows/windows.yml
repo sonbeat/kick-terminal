@@ -30,3 +30,47 @@ jobs:
         with:
           name: KICK-Terminal-windows
           path: target/setup
+  store:
+    needs: setup
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { name: KICK-Terminal-windows, path: new }
+      - run: |
+          $ProgressPreference='SilentlyContinue'
+          Add-Type -AssemblyName System.Windows.Forms,System.Drawing
+          mkdir out | Out-Null
+          function Shot($n) { $b=[Windows.Forms.Screen]::PrimaryScreen.Bounds; $i=New-Object Drawing.Bitmap $b.Width,$b.Height; $g=[Drawing.Graphics]::FromImage($i); $g.CopyFromScreen(0,0,0,0,$i.Size); $i.Save("$PWD\out\$n.png") }
+          $kit = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\10.*\x64\makeappx.exe" | Sort-Object { [version]$_.Directory.Parent.Name } | Select-Object -Last 1
+          & $kit.FullName unpack /o /p (Get-Item new\*.msix).FullName /d pkg | Select-Object -Last 1
+          Copy-Item pkg\Assets out\Assets -Recurse
+          reg add HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\AppModelUnlock /t REG_DWORD /f /v AllowDevelopmentWithoutDevLicense /d 1 | Out-Null
+          Invoke-WebRequest https://github.com/pal1000/mesa-dist-win/releases/download/26.3.3/mesa3d-26.3.3-release-msvc.7z -OutFile m.7z
+          7z x m.7z -omesa x64 | Out-Null; Copy-Item mesa\x64\*.dll pkg
+          Import-Module Appx -UseWindowsPowerShell -WarningAction SilentlyContinue
+          Add-AppxPackage -Register pkg\AppxManifest.xml
+          $p = Get-AppxPackage KICK.KICKTerminal; $p | fl Name,Version,Status,PackageFamilyName
+          Start-Process "shell:AppsFolder\$($p.PackageFamilyName)!KICKTerminal"; Start-Sleep 12; Shot store-app
+          Get-Process | ? { $_.Name -like '*kick*' } | fl Name,Path
+          $w=New-Object -ComObject WScript.Shell; $w.SendKeys('^{ESC}'); Start-Sleep 2; $w.SendKeys('kick'); Start-Sleep 4; Shot store-start
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: store, path: out }
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update -qq && sudo apt-get install -qq -y xvfb xdotool xclip imagemagick openbox tmux openssh-server python3-pil libxkbcommon-x11-0 libxkbcommon-dev libwayland-dev libdbus-1-dev libgl1-mesa-dri libegl1 > /dev/null
+      - run: cargo build --release --locked -p kick-terminal
+      - run: |
+          sudo useradd -m -s /bin/bash t && echo t:pw | sudo chpasswd
+          printf '%s\n' 'clear' 'printf "\033[48;5;196mCHONTOINAY\033[0m con lai\n"' 'echo "https://sonbeat.io.vn/kick-terminal/, nhe"' 'echo "https://kick.vn/$(printf "a%.0s" $(seq 200))"' | sudo tee /home/t/x.sh
+          sudo sed -i 's/seq 200))"/seq 200))"/' /home/t/x.sh && sudo sed -i '1i#!/bin/bash' /home/t/x.sh
+          sudo mkdir -p /run/sshd && printf 'Port 2222\nPasswordAuthentication yes\nUsePAM yes\nKbdInteractiveAuthentication no\n' | sudo tee /tmp/cfg && sudo ssh-keygen -A && sudo /usr/sbin/sshd -f /tmp/cfg
+          Xvfb :9 -screen 0 1400x900x24 & sleep 1; DISPLAY=:9 openbox & sleep 1
+          python3 .github/tmp/linux.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: linux, path: out }

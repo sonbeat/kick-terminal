@@ -69,7 +69,7 @@ def shot(name):
     subprocess.run(["screencapture", "-x", f"{name}.png"])
 
 
-signal.alarm(90)
+signal.alarm(170)
 signal.signal(signal.SIGALRM, lambda *_: sys.exit("Treo quá 90 giây"))
 try:
     assert rpc("initialize", {"protocolVersion": "2025-11-25", "capabilities": {}, "clientInfo": {"name": "ci", "version": "1"}})["serverInfo"]["name"] == "kick-terminal"
@@ -92,6 +92,22 @@ try:
     assert "gửi.bin" in call("list_files", host="ci", path=str(tmp / "server"))
     call("download", host="ci", remote_path=str(tmp / "server/gửi.bin"), local_dir=str(tmp / "may"))
     assert (tmp / "may/gửi.bin").read_bytes() == blob
+    try:
+        from PIL import Image
+        def box(f, c, tol=40):
+            im = Image.open(f).convert("RGB"); px = im.load()
+            q = [(i, j) for i in range(im.width) for j in range(im.height) if all(abs(px[i, j][k] - c[k]) <= tol for k in range(3))]
+            return q and (min(a for a, _ in q), min(b for _, b in q), max(a for a, _ in q), max(b for _, b in q), len(q))
+        call("send_text", host="ci", text="clear; printf '\\033[?1002h\\033[?1006h\\033[48;5;196mCHONTOINAY\\033[0m con\\nhttps://127.0.0.1:9/abc nhe\\n'")
+        time.sleep(2); shot("chuot-0"); r = box("chuot-0.png", (255, 0, 0)); print("ô đỏ", r, flush=True)
+        cw, ch = (r[2] - r[0] + 1) / 10, r[3] - r[1] + 1
+        go = lambda *a: print(a[0], subprocess.run(["./mouse", *map(str, a)], capture_output=True, text=True), flush=True)
+        go("drag", r[0] + cw * .3, r[1] + ch / 2, r[0] + cw * 9.8, r[1] + ch / 2); time.sleep(1); shot("chuot-1-boi-den")
+        h = subprocess.Popen(["./mouse", "cmdhover", str(r[0] + cw * 5), str(r[1] + ch * 1.5)]); time.sleep(1.6); shot("chuot-2-re-link"); h.wait()
+        go("cmdclick", r[0] + cw * 5, r[1] + ch * 1.5); time.sleep(5); shot("chuot-3-mo-link")
+        print("màn hình sau khi bấm:\n" + call("read_screen", host="ci"))
+    except Exception as e:
+        print("THỬ CHUỘT LỖI", repr(e), flush=True)
     known = data / "known_hosts"
     assert known.read_text().startswith("[127.0.0.1]:2222 ssh-ed25519 "), known.read_text()
     known.write_text("[127.0.0.1]:2222 " + (tmp / "user.pub").read_text())
