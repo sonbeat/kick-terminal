@@ -50,6 +50,7 @@ Name: "{autoprograms}\KICK Terminal"; Filename: "{app}\{#Exe}"; Check: Fresh('{a
 Name: "{autodesktop}\KICK Terminal"; Filename: "{app}\{#Exe}"; Tasks: desktop; Check: Fresh('{autodesktop}')
 
 [Run]
+Filename: "{app}\{#Exe}"; Parameters: "refresh-icon"; Flags: runhidden
 Filename: "{app}\{#Exe}"; Description: "{cm:LaunchProgram,KICK Terminal}"; Flags: nowait postinstall skipifsilent
 
 [Code]

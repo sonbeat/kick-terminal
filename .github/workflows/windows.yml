@@ -1,0 +1,31 @@
+name: windows
+on:
+  push:
+    paths: [cli/**, desktop/**, assets/**, installer/**, Cargo.lock, .github/workflows/windows.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo test --locked -p kick-terminal
+  setup:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env:
+      RUSTFLAGS: -C target-feature=+crt-static
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo build --release --locked -p kick-terminal
+      - run: |
+          $ver = (Select-String desktop\Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\iscc.exe" /Q "/DSrc=$PWD\target\release\kick-terminal.exe" "/DAppVer=$ver" installer\setup.iss
+          if ($LASTEXITCODE) { throw 'iscc' }
+          Get-FileHash target\setup\KICK-Terminal-Setup.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: KICK-Terminal-windows
+          path: target/setup/KICK-Terminal-Setup.exe

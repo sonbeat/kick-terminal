@@ -28,18 +28,22 @@ pub fn window(rgb: u32) -> IconData {
     IconData { rgba: tint(&source(), rgb, 256).into_raw(), width: 256, height: 256 }
 }
 
-/// Ghi ~/.kick/icon-RRGGBB.ico và trỏ shortcut Desktop/Start/Taskbar vào đó
+// Đổi logo thì tăng số: Windows nhớ icon theo tên file, phải tên mới nó mới vẽ lại
+const LOGO: u32 = 2;
+
+/// Ghi ~/.kick/icon-N-RRGGBB.ico và trỏ shortcut Desktop/Start/Taskbar vào đó
 pub fn apply(rgb: u32) -> anyhow::Result<()> {
     let dir = kick::vault::dir();
-    let path = dir.join(format!("icon-{rgb:06x}.ico"));
+    let path = dir.join(format!("icon-{LOGO}-{rgb:06x}.ico"));
     write_ico(&path, rgb)?;
+    shortcuts(&path)?;
     for e in std::fs::read_dir(&dir)?.flatten() {
         let n = e.file_name().to_string_lossy().into_owned();
         if n.starts_with("icon-") && n.ends_with(".ico") && e.path() != path {
             std::fs::remove_file(e.path()).ok();
         }
     }
-    shortcuts(&path)
+    Ok(())
 }
 
 fn write_ico(path: &std::path::Path, rgb: u32) -> anyhow::Result<()> {

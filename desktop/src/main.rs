@@ -1334,6 +1334,11 @@ fn main() -> eframe::Result {
         mcp::run();
         return Ok(());
     }
+    // Bộ cài gọi trước khi mở app, để Desktop và taskbar không giữ icon cũ
+    if std::env::args().nth(1).as_deref() == Some("refresh-icon") {
+        icon::apply(ICON_COLORS[theme::prefs().1]).ok();
+        return Ok(());
+    }
     let vp = ViewportBuilder::default()
         .with_title("KICK Terminal")
         .with_inner_size([1280.0, 800.0])
