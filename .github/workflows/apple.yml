@@ -1,6 +1,7 @@
 name: apple
 on:
-  workflow_dispatch:
+  push:
+    branches: [verify-mouse]
 permissions:
   contents: read
 jobs:
