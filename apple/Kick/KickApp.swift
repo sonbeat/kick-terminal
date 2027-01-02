@@ -329,6 +329,10 @@ struct TerminalScreen: View {
 
     var body: some View {
         TermView(session: session)
+        #if os(macOS)
+        // Chữ sát mép thì kéo từ đầu dòng trúng vạch chia cột bên trái
+        .padding([.leading, .vertical], 8)
+        #endif
         .background(Theme.bg)
         .confirmationDialog(tr("Tin khoá mới?", "Trust the new key?"), isPresented: $review, titleVisibility: .visible) {
             Button(tr("Tin khoá mới", "Trust new key"), role: .destructive) { store.trust(session.server) }
