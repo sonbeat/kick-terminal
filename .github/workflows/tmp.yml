@@ -13,10 +13,13 @@ jobs:
       - uses: actions/checkout@v4
       - run: sudo apt-get update -qq && sudo apt-get install -qq -y xvfb xdotool xclip imagemagick openbox tmux openssh-server python3-pil libxkbcommon-x11-0 libxkbcommon-dev libwayland-dev libdbus-1-dev libgl1-mesa-dri libegl1 > /dev/null
       - run: cargo build --release --locked -p kick-terminal
+      - uses: actions/upload-artifact@v4
+        with: { name: linux-bin, path: target/release/kick-terminal }
       - run: |
           sudo useradd -m -s /bin/bash t && echo t:pw | sudo chpasswd
           printf '%s\n' 'clear' 'printf "\033[48;5;196mCHONTOINAY\033[0m con lai\n"' 'echo "https://sonbeat.io.vn/kick-terminal/, nhe"' 'echo "https://kick.vn/$(printf "a%.0s" $(seq 200))"' | sudo tee /home/t/x.sh
           sudo sed -i 's/seq 200))"/seq 200))"/' /home/t/x.sh && sudo sed -i '1i#!/bin/bash' /home/t/x.sh
+          sudo sed -i /XDG_CONFIG_HOME/d /etc/environment
           sudo mkdir -p /run/sshd && printf 'Port 2222\nPasswordAuthentication yes\nUsePAM yes\nKbdInteractiveAuthentication no\n' | sudo tee /tmp/cfg && sudo ssh-keygen -A && sudo env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin /usr/sbin/sshd -f /tmp/cfg
           Xvfb :9 -screen 0 1400x900x24 & sleep 1; DISPLAY=:9 openbox & sleep 1
           python3 .github/tmp/linux.py
