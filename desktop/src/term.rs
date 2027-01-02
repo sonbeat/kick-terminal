@@ -1,15 +1,15 @@
 use crate::theme::*;
 use alacritty_terminal::event::{Event as TEvent, EventListener, WindowSize};
 use alacritty_terminal::grid::{Dimensions, Scroll};
-use alacritty_terminal::index::{Column, Line, Point, Side};
+use alacritty_terminal::index::{Boundary, Column, Direction, Line, Point, Side};
 use alacritty_terminal::selection::{Selection, SelectionType};
-use alacritty_terminal::term::{Config, Term, TermMode, cell::Flags, color::Colors};
+use alacritty_terminal::term::{Config, Term, TermMode, cell::Flags, color::Colors, search::{Match, RegexIter, RegexSearch}};
 use alacritty_terminal::vte::ansi::{Color as TColor, CursorShape, Processor, Rgb};
 use eframe::egui::*;
 use kick::{ssh, tr};
 use kick::vault::{Host, Key as SshKey};
 use russh::{ChannelMsg, Disconnect};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 
@@ -97,6 +97,10 @@ pub struct Session {
     extra: Arc<Mutex<Extra>>,
     size: (usize, usize),
     wheel: f32,
+    // Giữ Alt lúc nhấn chuột: kéo vào app trong terminal (tmux, vim) thay vì bôi đen
+    raw: bool,
+    // Chữ đang bôi đen, lưu lúc thả chuột
+    picked: Option<String>,
     id: Id,
     pub files: Option<crate::sftp::Files>,
     pub show_files: bool,
@@ -113,7 +117,7 @@ impl Session {
         let emu = Arc::new(Mutex::new(Emu { term, parser: Processor::new() }));
         let state = Arc::new(Mutex::new(State::Connecting));
         rt.spawn(run(h.clone(), k, rx, emu.clone(), state.clone(), ctx.clone()));
-        Session { name: h.name, at: (h.host, h.port), emu, tx, state, extra, size: (100, 30), wheel: 0.0, id: Id::unique(("term", n)), files: None, show_files: false, seen: State::Connecting, since: None }
+        Session { name: h.name, at: (h.host, h.port), emu, tx, state, extra, size: (100, 30), wheel: 0.0, raw: false, picked: None, id: Id::unique(("term", n)), files: None, show_files: false, seen: State::Connecting, since: None }
     }
 
     pub fn state(&self) -> State {
@@ -203,39 +207,69 @@ impl Session {
             (Point::new(Line(row as i32 - off as i32), Column(col)), side, col, row)
         };
         let off = term.grid().display_offset();
-        let mouse_app = mode.intersects(TermMode::MOUSE_MODE) && !ui.input(|i| i.modifiers.shift);
+        let m = ui.input(|i| i.modifiers);
+        let mouse_app = mode.intersects(TermMode::MOUSE_MODE) && !m.shift;
 
-        // Chuột: app (tmux mouse) nhận sự kiện, không thì tự chọn chữ
+        // Chữ dưới vùng bôi đen đã đổi (tmux vẽ lại, cuộn đi) thì bỏ bôi đen
+        if self.picked.is_some() && self.picked != term.selection_to_string() {
+            self.picked = None;
+            term.selection = None;
+        }
+        let link = resp.hover_pos().filter(|_| m.command).and_then(|p| link_at(term, cell_at(p, off).0));
+        if link.is_some() {
+            ctx.set_cursor_icon(CursorIcon::PointingHand);
+        }
+
+        // Chuột: kéo là bôi đen, bấm thì app trong terminal nhận, Ctrl + bấm mở link
         if let Some(pos) = resp.interact_pointer_pos().or(resp.hover_pos()) {
             let (pt, side, col, row) = cell_at(pos, off);
-            if mouse_app {
-                let btn = |b: u8, press: bool| mouse_seq(mode, b, col, row, press);
-                ui.input(|i| {
-                    for (pb, code) in [(PointerButton::Primary, 0), (PointerButton::Middle, 1)] {
-                        if resp.hovered() && i.pointer.button_pressed(pb) {
-                            self.send(btn(code, true));
-                        }
-                        if i.pointer.button_released(pb) && (resp.dragged() || resp.hovered()) {
-                            self.send(btn(code, false));
-                        }
-                    }
-                });
-                if resp.dragged() && resp.drag_delta() != Vec2::ZERO && mode.intersects(TermMode::MOUSE_DRAG | TermMode::MOUSE_MOTION) {
-                    self.send(btn(32, true));
-                }
-            } else {
-                if resp.drag_started_by(PointerButton::Primary) {
-                    term.selection = Some(Selection::new(SelectionType::Simple, pt, side));
-                } else if resp.dragged_by(PointerButton::Primary) {
-                    if let Some(s) = &mut term.selection {
-                        s.update(pt, side);
-                    }
-                } else if resp.double_clicked() {
-                    let mut s = Selection::new(SelectionType::Semantic, pt, side);
-                    s.update(pt, side);
-                    term.selection = Some(s);
-                } else if resp.clicked() {
+            let to_app = |b: u8, press: bool| self.tx.send(Cmd::Data(mouse_seq(mode, b, col, row, press))).ok();
+            let (down, up, mid_down, mid_up, from) = ui.input(|i| {
+                let p = &i.pointer;
+                (p.button_pressed(PointerButton::Primary), p.button_released(PointerButton::Primary), p.button_pressed(PointerButton::Middle), p.button_released(PointerButton::Middle), p.press_origin())
+            });
+            if mouse_app && resp.hovered() && (mid_down || mid_up) {
+                to_app(1, mid_down);
+            }
+            if down && resp.hovered() {
+                self.raw = mouse_app && m.alt;
+                if self.raw {
                     term.selection = None;
+                    to_app(0, true);
+                }
+            }
+            if self.raw {
+                if up {
+                    self.raw = false;
+                    to_app(0, false);
+                } else if resp.dragged() && resp.drag_delta() != Vec2::ZERO && mode.intersects(TermMode::MOUSE_DRAG | TermMode::MOUSE_MOTION) {
+                    to_app(32, true);
+                }
+            } else if resp.drag_started_by(PointerButton::Primary) {
+                let (pt0, side0, ..) = cell_at(from.unwrap_or(pos), off);
+                let mut s = Selection::new(SelectionType::Simple, pt0, side0);
+                s.update(pt, side);
+                term.selection = Some(s);
+                self.picked = None;
+            } else if resp.dragged_by(PointerButton::Primary) {
+                if let Some(s) = &mut term.selection {
+                    s.update(pt, side);
+                }
+            } else if resp.drag_stopped_by(PointerButton::Primary) {
+                self.picked = term.selection_to_string();
+            } else if resp.triple_clicked() || resp.double_clicked() {
+                let kind = if resp.triple_clicked() { SelectionType::Lines } else { SelectionType::Semantic };
+                let mut s = Selection::new(kind, pt, side);
+                s.update(pt, side);
+                term.selection = Some(s);
+                self.picked = term.selection_to_string();
+            } else if resp.clicked() {
+                term.selection = None;
+                if let Some((url, _)) = &link {
+                    ctx.open_url(OpenUrl::new_tab(url));
+                } else if mouse_app && !m.command {
+                    to_app(0, true);
+                    to_app(0, false);
                 }
             }
             // Chuột phải: copy hoặc dán
@@ -273,7 +307,7 @@ impl Session {
             let cursor = term.grid().cursor.point;
             let cr = Rect::from_min_size(origin + vec2(cursor.column.0 as f32 * cw, (cursor.line.0 + off as i32) as f32 * ch), vec2(cw, ch));
             ctx.output_mut(|o| o.ime = Some(output::IMEOutput { purpose: IMEPurpose::Normal, rect, cursor_rect: cr, should_interrupt_composition: false }));
-            let (events, m) = ui.input(|i| (i.events.clone(), i.modifiers));
+            let events = ui.input(|i| i.events.clone());
             let mut typed = false;
             for e in events {
                 let out: Option<Vec<u8>> = match e {
@@ -333,7 +367,7 @@ impl Session {
                 fg = fg.gamma_multiply(0.66);
             }
             if sel.is_some_and(|s| s.contains(cell.point)) {
-                bg = pal().accent.gamma_multiply(0.45);
+                (fg, bg) = (Color32::BLACK, pal().accent);
             }
             let w = if cell.flags.contains(Flags::WIDE_CHAR) { 2.0 } else { 1.0 };
             let at = origin + vec2(col as f32 * cw, row as f32 * ch);
@@ -348,7 +382,10 @@ impl Session {
                 s.extend(z);
             }
             let b = cell.flags.contains(Flags::BOLD);
-            let style = cell.flags & (Flags::ALL_UNDERLINES | Flags::STRIKEOUT);
+            let mut style = cell.flags & (Flags::ALL_UNDERLINES | Flags::STRIKEOUT);
+            if link.as_ref().is_some_and(|(_, r)| r.contains(&cell.point)) {
+                style |= Flags::UNDERLINE;
+            }
             // Gộp chữ ASCII liền nhau cùng kiểu để vẽ một lần
             match texts.last_mut() {
                 Some((r, c, t, f, bb, st)) if *r == row && *c + t.chars().count() == col && *f == fg && *bb == b && *st == style && cell.c.is_ascii() && t.is_ascii() && w == 1.0 => t.push(cell.c),
@@ -384,6 +421,35 @@ impl Drop for Session {
     fn drop(&mut self) {
         self.tx.send(Cmd::Close).ok();
     }
+}
+
+static URL: LazyLock<Mutex<RegexSearch>> = LazyLock::new(|| Mutex::new(RegexSearch::new(r#"https?://[^\s\x00-\x1f\x7f<>"'`{}|\\^]+"#).expect("url regex")));
+
+/// Link web tại ô `at` (app gắn sẵn bằng OSC 8, hoặc địa chỉ nằm trong chữ) và vùng ô của nó
+fn link_at<T: EventListener>(term: &Term<T>, at: Point) -> Option<(String, Match)> {
+    let grid = term.grid();
+    if let Some(h) = grid[at].hyperlink() {
+        let same = |c: &usize| grid[at.line][Column(*c)].hyperlink().as_ref() == Some(&h);
+        let first = (0..at.column.0).rev().take_while(same).last().unwrap_or(at.column.0);
+        let last = (at.column.0..term.columns()).take_while(same).last().unwrap_or(at.column.0);
+        let web = h.uri().starts_with("https://") || h.uri().starts_with("http://");
+        return web.then(|| (h.uri().to_string(), Point::new(at.line, Column(first))..=Point::new(at.line, Column(last))));
+    }
+    let (from, to) = (term.line_search_left(at), term.line_search_right(at));
+    let hit = RegexIter::new(from, to, Direction::Right, term, &mut URL.lock().unwrap()).find(|r| r.contains(&at))?;
+    let mut url = term.bounds_to_string(*hit.start(), *hit.end());
+    // Dấu câu và ngoặc đóng thừa ở cuối là của câu văn, không phải của link
+    let mut cut = 0;
+    while let Some(c) = url.chars().last() {
+        let extra = |open: char| url.matches(open).count() < url.matches(c).count();
+        if !(matches!(c, '.' | ',' | ';' | ':' | '!' | '?') || c == ')' && extra('(') || c == ']' && extra('[')) {
+            break;
+        }
+        url.pop();
+        cut += 1;
+    }
+    let r = *hit.start()..=hit.end().sub(term, Boundary::Grid, cut);
+    r.contains(&at).then_some((url, r))
 }
 
 fn mouse_seq(mode: TermMode, b: u8, col: usize, row: usize, press: bool) -> Vec<u8> {
@@ -598,5 +664,150 @@ mod tests {
         assert_eq!(indexed(196), Color32::from_rgb(255, 0, 0));
         assert_eq!(indexed(232), Color32::from_gray(8));
         assert_eq!(mouse_seq(TermMode::SGR_MOUSE, 64, 4, 2, true), b"\x1b[<64;5;3M".to_vec());
+    }
+
+    // Chạy giao diện thật với chuột giả, không cần máy chủ
+    struct Bench {
+        ctx: Context,
+        s: Session,
+        rx: UnboundedReceiver<Cmd>,
+        time: f64,
+    }
+
+    impl Bench {
+        fn new(text: &str) -> Self {
+            let (tx, rx) = unbounded_channel();
+            let extra = Arc::new(Mutex::new(Extra::default()));
+            let term = Term::new(Config::default(), &Size(100, 30), Listener { tx: tx.clone(), extra: extra.clone() });
+            let emu = Arc::new(Mutex::new(Emu { term, parser: Processor::new() }));
+            let s = Session { name: "t".into(), at: ("t".into(), 22), emu, tx, state: Arc::new(Mutex::new(State::Ready)), extra, size: (100, 30), wheel: 0.0, raw: false, picked: None, id: Id::unique("t"), files: None, show_files: false, seen: State::Ready, since: None };
+            let ctx = Context::default();
+            install(&ctx, 0);
+            let mut b = Bench { ctx, s, rx, time: 0.0 };
+            b.frame(vec![], Modifiers::NONE);
+            b.feed(text);
+            b
+        }
+
+        fn feed(&mut self, text: &str) {
+            let mut g = self.s.emu.lock().unwrap();
+            let Emu { term, parser } = &mut *g;
+            parser.advance(term, text.as_bytes());
+        }
+
+        fn frame(&mut self, mut events: Vec<Event>, modifiers: Modifiers) -> Vec<OutputCommand> {
+            self.time += 0.02;
+            events.insert(0, Event::ModifiersChanged(modifiers));
+            let rect = Rect::from_min_size(Pos2::ZERO, vec2(1000.0, 600.0));
+            let input = RawInput { screen_rect: Some(rect), time: Some(self.time), events, ..Default::default() };
+            let s = &mut self.s;
+            let mut out = self.ctx.clone().run_ui(input, |ui| s.show(ui, rect));
+            out.textures_delta.clear();
+            out.platform_output.commands
+        }
+
+        fn at(&self, col: usize, row: usize) -> Pos2 {
+            let w = self.s.extra.lock().unwrap().win;
+            let cw = self.ctx.fonts_mut(|f| f.layout_no_wrap("M".repeat(100), FontId::monospace(FONT), FG).size().x / 100.0);
+            pos2(PAD + (col as f32 + 0.3) * cw, PAD + (row as f32 + 0.5) * w.3 as f32)
+        }
+
+        fn button(&mut self, p: Pos2, pressed: bool, m: Modifiers) -> Vec<OutputCommand> {
+            self.frame(vec![Event::PointerMoved(p), Event::PointerButton { pos: p, button: PointerButton::Primary, pressed, modifiers: m }], m)
+        }
+
+        fn click(&mut self, p: Pos2, m: Modifiers) -> Vec<OutputCommand> {
+            self.frame(vec![Event::PointerMoved(p)], m);
+            self.button(p, true, m);
+            self.button(p, false, m)
+        }
+
+        fn drag(&mut self, a: Pos2, b: Pos2, m: Modifiers) {
+            self.button(a, true, m);
+            for i in 1..=4 {
+                self.frame(vec![Event::PointerMoved(a + (b - a) * (i as f32 / 4.0))], m);
+            }
+            self.button(b, false, m);
+        }
+
+        fn picked(&self) -> Option<String> {
+            self.s.emu.lock().unwrap().term.selection_to_string()
+        }
+
+        fn sent(&mut self) -> String {
+            let mut out = vec![];
+            while let Ok(c) = self.rx.try_recv() {
+                if let Cmd::Data(d) = c {
+                    out.extend(d);
+                }
+            }
+            String::from_utf8(out).unwrap()
+        }
+    }
+
+    // tmux bật chuột: 1002 (kéo) + 1006 (SGR)
+    const MOUSE: &str = "\x1b[?1002h\x1b[?1006h";
+
+    #[test]
+    fn drag_selects_even_with_mouse_app() {
+        let mut b = Bench::new(&format!("{MOUSE}xin chao ban\r\ndong hai"));
+        b.sent();
+        b.drag(b.at(4, 0), b.at(8, 0), Modifiers::NONE);
+        assert_eq!(b.picked().as_deref(), Some("chao"));
+        assert_eq!(b.sent(), "", "kéo không gửi sang máy chủ");
+        // Máy chủ in thêm chỗ khác thì giữ, chữ đang bôi bị đổi thì bỏ
+        b.feed("\x1b[10;1Hkhac");
+        b.frame(vec![], Modifiers::NONE);
+        assert_eq!(b.picked().as_deref(), Some("chao"));
+        b.feed("\x1b[1;1Hmot hai ba bon");
+        b.frame(vec![], Modifiers::NONE);
+        assert_eq!(b.picked(), None);
+        b.drag(b.at(0, 1), b.at(4, 1), Modifiers::NONE);
+        assert_eq!(b.picked().as_deref(), Some("dong"));
+        // Bấm một cái: bỏ bôi đen, app trong terminal nhận cú bấm
+        b.time += 1.0;
+        b.click(b.at(2, 1), Modifiers::NONE);
+        assert_eq!(b.picked(), None);
+        assert_eq!(b.sent(), "\x1b[<0;3;2M\x1b[<0;3;2m");
+    }
+
+    #[test]
+    fn alt_drag_goes_to_app() {
+        let mut b = Bench::new(&format!("{MOUSE}xin chao ban"));
+        b.sent();
+        b.drag(b.at(0, 0), b.at(8, 0), Modifiers::ALT);
+        let s = b.sent();
+        assert!(s.starts_with("\x1b[<0;1;1M\x1b[<32;") && s.ends_with("\x1b[<0;9;1m"), "{s:?}");
+        assert_eq!(b.picked(), None);
+    }
+
+    #[test]
+    fn double_and_triple_click() {
+        let mut b = Bench::new("xin chao ban\r\n");
+        let p = b.at(5, 0);
+        b.click(p, Modifiers::NONE);
+        b.click(p, Modifiers::NONE);
+        assert_eq!(b.picked().as_deref(), Some("chao"));
+        b.click(p, Modifiers::NONE);
+        assert_eq!(b.picked().as_deref(), Some("xin chao ban\n"));
+    }
+
+    #[test]
+    fn ctrl_click_opens_link() {
+        let long = format!("https://kick.vn/{}", "a".repeat(200));
+        let mut b = Bench::new(&format!("{MOUSE}xem (https://sonbeat.io.vn/kick-terminal/). nhe\r\n{long}\r\n\x1b]8;;https://kick.vn/osc\x1b\\bam day\x1b]8;;\x1b\\ \x1b]8;;file:///etc/passwd\x1b\\xau\x1b]8;;\x1b\\"));
+        b.sent();
+        let open = |c: Vec<OutputCommand>| c.into_iter().find_map(|c| if let OutputCommand::OpenUrl(u) = c { Some(u.url) } else { None });
+        let key = Modifiers::COMMAND;
+        assert_eq!(open(b.click(b.at(10, 0), key)).as_deref(), Some("https://sonbeat.io.vn/kick-terminal/"));
+        assert_eq!(open(b.click(b.at(1, 0), key)), None);
+        assert_eq!(open(b.click(b.at(43, 0), key)), None, "dấu câu sau link");
+        assert_eq!(open(b.click(b.at(10, 2), key)), Some(long), "link dài xuống dòng");
+        let row = 1 + 216usize.div_ceil(b.s.size.0);
+        assert_eq!(open(b.click(b.at(2, row), key)).as_deref(), Some("https://kick.vn/osc"));
+        assert_eq!(open(b.click(b.at(9, row), key)), None, "chỉ mở link web");
+        assert_eq!(b.sent(), "", "Ctrl + bấm không gửi sang máy chủ");
+        b.time += 1.0;
+        assert_eq!(open(b.click(b.at(10, 0), Modifiers::NONE)), None);
     }
 }

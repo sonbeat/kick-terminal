@@ -98,7 +98,7 @@ final class TermBridge: TerminalViewDelegate {
     func send(source: TerminalView, data: ArraySlice<UInt8>) { onSend(data) }
     func scrolled(source: TerminalView, position: Double) {}
     func requestOpenLink(source: TerminalView, link: String, params: [String: String]) {
-        guard let u = URL(string: link) else { return }
+        guard let u = URL(string: link), ["http", "https"].contains(u.scheme?.lowercased()) else { return }
         #if os(iOS)
         UIApplication.shared.open(u)
         #else
@@ -126,7 +126,11 @@ func copyText(_ s: String) {
 final class Session: ObservableObject {
     let server: Server
     let key: VaultKey?
+    #if os(iOS)
     let view: TerminalView
+    #else
+    let view: MouseTerminalView
+    #endif
     private let bridge = TermBridge()
     @Published var status = tr("Đang kết nối...", "Connecting...")
     @Published var ended = false
@@ -143,10 +147,11 @@ final class Session: ObservableObject {
     init(server: Server, key: VaultKey?) {
         self.server = server
         self.key = key
-        view = TerminalView(frame: CGRect(x: 0, y: 0, width: 800, height: 500), font: .monospacedSystemFont(ofSize: 13, weight: .regular))
+        view = .init(frame: CGRect(x: 0, y: 0, width: 800, height: 500), font: .monospacedSystemFont(ofSize: 13, weight: .regular))
         view.nativeBackgroundColor = Theme.termBg
         view.nativeForegroundColor = Theme.termFg
         view.caretColor = Theme.accentNative
+        view.selectedTextBackgroundColor = Theme.accentNative
         view.terminalDelegate = bridge
         bridge.onSend = { [weak self] data in self?.write(Array(data)) }
         bridge.onSize = { [weak self] c, r in
@@ -249,7 +254,11 @@ final class Session: ObservableObject {
                 switch chunk {
                 case .stdout(let b), .stderr(let b):
                     let bytes = [UInt8](b.readableBytesView)
+                    #if os(iOS)
                     await MainActor.run { self.view.feed(byteArray: bytes[...]) }
+                    #else
+                    await MainActor.run { self.view.show(bytes) }
+                    #endif
                 default:
                     break
                 }

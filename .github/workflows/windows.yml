@@ -24,8 +24,9 @@ jobs:
           $ver = (Select-String desktop\Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
           & "${env:ProgramFiles(x86)}\Inno Setup 6\iscc.exe" /Q "/DSrc=$PWD\target\release\kick-terminal.exe" "/DAppVer=$ver" installer\setup.iss
           if ($LASTEXITCODE) { throw 'iscc' }
-          Get-FileHash target\setup\KICK-Terminal-Setup.exe
+          installer\msix.ps1 -Exe target\release\kick-terminal.exe
+          Get-FileHash target\setup\*
       - uses: actions/upload-artifact@v4
         with:
           name: KICK-Terminal-windows
-          path: target/setup/KICK-Terminal-Setup.exe
+          path: target/setup

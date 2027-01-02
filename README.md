@@ -4,6 +4,7 @@ App SSH để vào và quản lý máy chủ (VPS) từ Windows, Linux, Mac và 
 
 - SSH bằng mật khẩu hoặc key, mỗi phiên một tab.
 - Rớt mạng, tắt app, tắt máy: việc trên máy chủ vẫn chạy nhờ tmux, vào lại là thấy tiếp.
+- Kéo chuột để bôi đen, Ctrl + bấm để mở link (Mac: ⌘ + bấm). Muốn kéo chuột trong tmux, vim thì giữ thêm Alt (Mac: ⌥).
 - SFTP hai cột: máy bạn bên trái, máy chủ bên phải, kéo thả để chép. iPhone chỉ có cột máy chủ.
 - Máy chủ, mật khẩu, key nằm trong vault mã hoá (AES-256-GCM).
 - Nhật ký chỉ lưu trên máy bạn.
@@ -157,7 +158,7 @@ cd server && go test ./...
 
 ```powershell
 $env:RUSTFLAGS="-C target-feature=+crt-static"; cargo build --release --locked -p kick-terminal
-iscc "/DSrc=$PWD\target\release\kick-terminal.exe" /DAppVer=1.0.1 installer\setup.iss
+iscc "/DSrc=$PWD\target\release\kick-terminal.exe" /DAppVer=1.0.2 installer\setup.iss
 installer\msix.ps1 -Exe target\release\kick-terminal.exe   # gói Microsoft Store
 ```
 
@@ -167,7 +168,7 @@ Xem giao diện không cần đăng nhập: `KICK_TEST_DEMO=hosts|keys|panel|key
 
 ## English
 
-SSH client for Windows, Linux, Mac and iPhone: password or key login, tabs, sessions that survive disconnects (tmux), an encrypted vault. It also has SFTP (two columns on desktop), a history kept on the device only, and Claude control over MCP (Windows, Linux, Mac). The app has an English interface.
+SSH client for Windows, Linux, Mac and iPhone: password or key login, tabs, sessions that survive disconnects (tmux), an encrypted vault. Drag to select text and Ctrl-click (⌘-click on Mac) to open links; hold Alt (⌥ on Mac) while dragging to send the mouse to tmux or vim. It also has SFTP (two columns on desktop), a history kept on the device only, and Claude control over MCP (Windows, Linux, Mac). The app has an English interface.
 
 **Windows 10, 11:** [download KICK-Terminal-Setup.exe](https://github.com/sonbeat/kick-terminal/releases/latest/download/KICK-Terminal-Setup.exe) and open it; no admin rights needed. The file is not code-signed, so Windows may show "Windows protected your PC": click **More info → Run anyway**. To update, install the new version over the old one.
 
