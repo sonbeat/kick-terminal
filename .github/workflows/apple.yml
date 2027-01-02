@@ -1,7 +1,5 @@
 name: apple
 on:
-  push:
-    paths: [apple/**, .github/workflows/apple.yml]
   workflow_dispatch:
 permissions:
   contents: read

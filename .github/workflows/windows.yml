@@ -1,7 +1,5 @@
 name: windows
 on:
-  push:
-    paths: [cli/**, desktop/**, assets/**, installer/**, Cargo.lock, .github/workflows/windows.yml]
   workflow_dispatch:
 permissions:
   contents: read
